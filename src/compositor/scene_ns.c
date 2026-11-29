@@ -391,7 +391,7 @@ GF_SceneNamespace *gf_scene_ns_new(GF_Scene *scene, GF_ObjectManager *owner, con
 	sns->owner = owner;
 	sns->url = gf_url_concatenate(parent_url, url);
 	sns->clocks = gf_list_new();
-	frag = strchr(sns->url, '#');
+	frag = sns->url ? strchr(sns->url, '#') : NULL;
 	if (frag) {
 		sns->url_frag = gf_strdup(frag+1);
 		frag[0] = 0;
