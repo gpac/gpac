@@ -38,6 +38,11 @@ jobs:
             gpac -h
             gpac -hx filters
 
+
+
+
+
+
   openssl-ngtcp2-build:
     if: |
       github.event_name == 'push' ||
@@ -87,6 +92,71 @@ jobs:
 
       - name: Run HTTP tests
         # change -warn to -precommit in the make_tests command if external_media becomes necessary
+        env:
+          TERM: xterm
+        run: |
+          export PATH="$GITHUB_WORKSPACE/bin/gcc:$PATH"
+          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          cd testsuite
+          ./make_tests.sh -p=0 -warn scripts/http.sh scripts/out_http.sh
+
+
+
+
+
+  picoquic-build:
+    if: |
+      github.event_name == 'push' ||
+      contains(github.event.pull_request.labels.*.name, 'test with buildbot')
+
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y --no-install-recommends \
+            build-essential ca-certificates cmake file git libnghttp2-dev libssl-dev \
+            ncurses-base ncurses-bin pkg-config time zlib1g-dev
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 128
+          fetch-tags: true
+
+      - name: Check out GPAC's picoquic fork
+        uses: actions/checkout@v4
+        with:
+          repository: gpac/picoquic
+          path: picoquic
+
+      - name: Build picoquic and PicoTLS
+        run: |
+          build_dir="$RUNNER_TEMP/picoquic-build"
+          cmake -S picoquic -B "$build_dir" \
+            -DPICOQUIC_FETCH_PTLS=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/picoquic-install" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DBUILD_TESTING=OFF -DBUILD_DEMO=OFF -DBUILD_LOGREADER=OFF \
+            -DBUILD_PQBENCH=OFF -DBUILD_PICO_SIM=OFF
+          cmake --build "$build_dir" --parallel "$(nproc)"
+          cmake --install "$build_dir"
+
+      - name: Build and check GPAC
+        run: |
+          ./configure --use-gnutls=no --quic-backend=picoquic \
+            --use-picoquic="$RUNNER_TEMP/picoquic-install" --use-nghttp2=system
+          grep -Fx 'HAS_GNUTLS=no' config.mak
+          grep -Fx '#define GPAC_HAS_PICOQUIC' config.h
+          make -j"$(nproc)"
+
+          export LD_LIBRARY_PATH="$PWD/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          bin/gcc/gpac -p=0 -h bin
+
+      - name: Run HTTP tests
         env:
           TERM: xterm
         run: |
