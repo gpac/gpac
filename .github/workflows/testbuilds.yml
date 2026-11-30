@@ -37,3 +37,60 @@ jobs:
             which gpac
             gpac -h
             gpac -hx filters
+
+  openssl-ngtcp2-build:
+    if: |
+      github.event_name == 'push' ||
+      contains(github.event.pull_request.labels.*.name, 'test with buildbot')
+
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y --no-install-recommends \
+            build-essential ca-certificates git file ncurses-base ncurses-bin pkg-config time zlib1g-dev \
+            libssl-dev libnghttp2-dev libnghttp3-dev libngtcp2-dev libngtcp2-crypto-ossl-dev
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 128
+          fetch-tags: true
+
+      - name: Build and check GPAC
+        run: |
+          echo ; echo check deps installs...
+          dpkg-query -W libssl-dev libnghttp2-dev libnghttp3-dev libngtcp2-dev libngtcp2-crypto-ossl-dev
+
+          ./configure --use-gnutls=no
+
+          echo ; echo check config...
+          grep -Fx 'HAS_GNUTLS=no' config.mak
+          grep -Fx '#define GPAC_HAS_SSL' config.h
+          grep -Fx '#define GPAC_HAS_NGTCP2' config.h
+
+          make -j"$(nproc)"
+
+          echo ; echo check binary...
+          export LD_LIBRARY_PATH="$PWD/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          linked_libraries=$(ldd bin/gcc/gpac)
+          grep -E '^[[:space:]]*libssl\.so\.3 => /' <<< "$linked_libraries"
+          grep -E '^[[:space:]]*libngtcp2_crypto_ossl\.so\.[0-9]+ => /' <<< "$linked_libraries"
+          ossl_helper=$(awk '/^[[:space:]]*libngtcp2_crypto_ossl\.so\./ && $2 == "=>" {print $3; exit}' <<< "$linked_libraries")
+          readelf -d "$ossl_helper" | grep -F 'Shared library: [libssl.so.3]'
+
+          bin/gcc/gpac -p=0 -h bin
+
+      - name: Run HTTP tests
+        # change -warn to -precommit in the make_tests command if external_media becomes necessary
+        env:
+          TERM: xterm
+        run: |
+          export PATH="$GITHUB_WORKSPACE/bin/gcc:$PATH"
+          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          cd testsuite
+          ./make_tests.sh -p=0 -warn scripts/http.sh scripts/out_http.sh
