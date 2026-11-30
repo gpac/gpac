@@ -3410,6 +3410,7 @@ attach_node:
 						}
 					}
 					xmt_remove_od_links_recursive(parser, node, 0);
+					gf_list_del_item(parser->peeked_nodes, node);
 					gf_node_register(node, NULL);
 					gf_node_unregister(node, NULL);
 					node_processed = GF_TRUE;
@@ -3426,6 +3427,7 @@ attach_node:
 					M_Group *gr = (M_Group *)gf_sg_get_root_node(parser->load->scene_graph);
 					if (!gr) {
 						xmt_report(parser, GF_OK, "Warning: node %s defined outside scene scope - skipping", name);
+						gf_list_del_item(parser->peeked_nodes, node);
 						gf_node_register(node, NULL);
 						gf_node_unregister(node, NULL);
 						node_discarded = GF_TRUE;
@@ -3475,6 +3477,7 @@ attach_node:
 					}
 				}
 				xmt_remove_od_links_for_node(parser, node);
+				gf_list_del_item(parser->peeked_nodes, node);
 				gf_node_register(node, NULL);
 				gf_node_unregister(node, NULL);
 				node_processed = GF_TRUE;
@@ -3540,6 +3543,7 @@ attach_node:
 				}
 				xmt_remove_od_links_for_node(parser, node);
 			}
+			gf_list_del_item(parser->peeked_nodes, node);
 			gf_node_unregister(node, NULL);
 			node_processed = GF_TRUE;
 		}
