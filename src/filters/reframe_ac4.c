@@ -95,7 +95,7 @@ GF_Err ac4dmx_ac4_cfg_to_preselection(GF_AC4Config *ac4_cfg, GF_List *cfg_list)
 	for (u32 i = 0; i < gf_list_count(ac4_cfg->stream.presentations); i++) {
 		GF_AC4PresentationV1 *pres = gf_list_get(ac4_cfg->stream.presentations, i);
 		if (!pres) continue;
-		
+
 		GF_SAFEALLOC(cfg, GF_PreselectionConfig);
 		if (!cfg) return GF_OUT_OF_MEM;
 
@@ -311,6 +311,7 @@ GF_Err ac4dmx_language(GF_AC4Config *ac4_cfg, u8 **data, u32 *size)
 			if (sg && sg->b_language_indicator) {
 				if (n_bytes == 0) {
 					n_bytes = sg->n_language_tag_bytes;
+					if (!n_bytes) continue;
 					GF_SAFE_ALLOC_N(language, n_bytes + 1, u8);
 					if (!language) return GF_OUT_OF_MEM;
 
@@ -865,7 +866,7 @@ static const char *ac4dmx_probe_data(const u8 *_data, u32 _size, GF_FilterProbeS
 	if (nb_frames>=2) {
 		*score = nb_broken_frames ? GF_FPROBE_NOT_SUPPORTED : GF_FPROBE_MAYBE_SUPPORTED;
 		return "audio/ac4";
-	}	
+	}
 
 	return NULL;
 }
