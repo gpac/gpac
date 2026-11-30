@@ -4853,6 +4853,10 @@ static GF_Err mp4_mux_cenc_update(GF_MP4MuxCtx *ctx, TrackWriter *tkw, GF_Filter
 			tkw->has_seig = GF_TRUE;
 		}
 	} else {
+		if (!tkw->cenc_ki || !tkw->cenc_ki->value.data.ptr) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Missing or invalid CENC key info for encrypted sample\n"));
+			return GF_NON_COMPLIANT_BITSTREAM;
+		}
 
 		e = GF_OK;
 		//multikey ALWAYS uses seig
