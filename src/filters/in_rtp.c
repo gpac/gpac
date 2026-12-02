@@ -691,8 +691,20 @@ static GF_Err rtpin_process(GF_Filter *filter)
 		ctx->eos_probe_start = 0;
 	}
 
-	//we wait max udp_timeout ms to detect eos
-	if (ctx->eos_probe_start && (gf_sys_clock() - ctx->eos_probe_start > ctx->udp_timeout) ) {
+	//if all streams are already flagged EOS, we got an explicit notif of eos, skip the silence detection wait
+	Bool all_notified = GF_FALSE;
+	if (ctx->eos_probe_start && gf_list_count(ctx->streams)) {
+		all_notified = GF_TRUE;
+		i=0;
+		while ((stream = (GF_RTPInStream *)gf_list_enum(ctx->streams, &i))) {
+			if (! (stream->flags & RTP_EOS)) {
+				all_notified = GF_FALSE;
+				break;
+			}
+		}
+	}
+	//wait max udp_timeout ms to detect eos, reduced to 100ms if all streams are EOS
+	if (ctx->eos_probe_start && (gf_sys_clock() - ctx->eos_probe_start > (all_notified ? 100 : ctx->udp_timeout)) ) {
 		u32 nb_eos=0;
 		i=0;
 		while ((stream = (GF_RTPInStream *)gf_list_enum(ctx->streams, &i))) {
