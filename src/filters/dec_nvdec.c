@@ -1536,8 +1536,10 @@ static void nvdec_finalize(GF_Filter *filter)
 			gf_free(inst);
 		}
 		gf_list_del(global_unactive_decoders);
+		global_unactive_decoders = NULL;
 
 		gf_mx_del(global_inst_mutex);
+		global_inst_mutex = NULL;
 	}
 
 	if (ctx->dec_inst) {

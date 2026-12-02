@@ -2413,7 +2413,7 @@ const int FFAVIN_STATIC_ARGS = (sizeof (FFAVInArgs) / sizeof (GF_FilterArgs)) - 
 #endif
 
 #ifdef FF_PROBE_DEVICES
-char *dev_desc = NULL;
+static char *dev_desc = NULL;
 
 static void ffavin_enum_devices(const char *dev_name, Bool is_audio)
 {
@@ -2539,6 +2539,7 @@ const GF_FilterRegister *ffavin_register(GF_FilterSession *session)
 		gf_dynstrcat(&out_doc, FFAVInRegister.help, NULL);
 		gf_dynstrcat(&out_doc, dev_desc, "\n");
 		gf_free(dev_desc);
+		dev_desc = NULL;
 		res_reg->help = out_doc;
 		ffmpeg_register_set_dyn_help(res_reg);
 	}

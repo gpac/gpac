@@ -910,6 +910,7 @@ void gf_logs_close()
 		gf_free(tag);
 	}
 	gf_list_del(logs_thread_tags);
+	logs_thread_tags = NULL;
 }
 
 static void gf_logs_set_thread_tag_internal(void *tag_val, u32 tag_type, Bool is_tag, Bool is_rem)

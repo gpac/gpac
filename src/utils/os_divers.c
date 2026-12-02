@@ -914,10 +914,10 @@ void gf_log_reset_file()
 #ifndef GPAC_DISABLE_LOG
 	if (gpac_log_file_name) {
 		if (gpac_log_file) gf_fclose(gpac_log_file);
+		gpac_log_file = NULL;
 #ifdef GPAC_CONFIG_EMSCRIPTEN
 		gpac_log_console = GF_FALSE;
 		if (gpac_log_file_name && !strcmp(gpac_log_file_name, "console")) {
-			gpac_log_file = NULL;
 			gpac_log_console = GF_TRUE;
 			return;
 		}
@@ -1575,6 +1575,10 @@ GF_Err gf_sys_init(GF_MemTrackerType mem_tracker_type, const char *profile)
 void gf_net_close_capture();
 #endif
 
+#ifndef GPAC_DISABLE_3D
+extern Bool gl_fun_loaded;
+#endif
+
 extern GF_List *gfio_delete_handlers;
 extern GF_List *allocated_gfios;
 
@@ -1614,6 +1618,7 @@ void gf_sys_close()
 #endif
 		if (gpac_lang_file) gf_cfg_del(gpac_lang_file);
 		gpac_lang_file = NULL;
+		gpac_lang_code = NULL;
 
 		gf_sys_cleanup_help();
 
@@ -1630,13 +1635,21 @@ void gf_sys_close()
 		gpac_argc = 0;
 		gpac_argv = NULL;
 		memory_at_gpac_startup = 0;
-		gpac_test_mode = gpac_old_arch = gpac_discard_config = GF_FALSE;
+		gpac_test_mode = gpac_old_arch = gpac_discard_config = gpac_disable_rti = GF_FALSE;
 
 		gf_list_del(all_blobs);
 		all_blobs = NULL;
 
 		gf_list_del(gfio_delete_handlers);
+		gfio_delete_handlers = NULL;
 		gf_list_del(allocated_gfios);
+		allocated_gfios = NULL;
+
+	/*GL function pointers are resolved against the GL driver, which can be
+	unloaded when the vout module is closed (see gf_modules_del above)*/
+#ifndef GPAC_DISABLE_3D
+		gl_fun_loaded = GF_FALSE;
+#endif
 
 #if !defined(GPAC_DISABLE_NETCAP) && !defined(GPAC_DISABLE_NETWORK)
 		gf_net_close_capture();
