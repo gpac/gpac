@@ -811,6 +811,7 @@ static Bool httpout_sess_parse_range(GF_HTTPOutSession *sess, char *range, char 
 	u32 i;
 	Bool has_open_start=GF_FALSE;
 	Bool has_file_end=GF_FALSE;
+	Bool complete_file = !sess->in_source && !sess->file_in_progress && !sess->put_in_progress && !sess->upload_type;
 	u64 known_file_size;
 	RangeState rst = RANGE_OK;
 	const char *range_msg = NULL;
@@ -933,8 +934,11 @@ static Bool httpout_sess_parse_range(GF_HTTPOutSession *sess, char *range, char 
 			}
 
 			if (sess->ranges[i].end >= (s64) known_file_size) {
-				request_ok = GF_FALSE;
-				break;
+				if (!complete_file) {
+					request_ok = GF_FALSE;
+					break;
+				}
+				sess->ranges[i].end = known_file_size-1;
 			}
 			if (sess->ranges[i].start >= (s64) known_file_size) {
 				request_ok = GF_FALSE;
@@ -951,8 +955,11 @@ static Bool httpout_sess_parse_range(GF_HTTPOutSession *sess, char *range, char 
 			}
 			//no start, end is a file size
 			if (sess->ranges[i].end > (s64) known_file_size) {
-				request_ok = GF_FALSE;
-				break;
+				if (!complete_file) {
+					request_ok = GF_FALSE;
+					break;
+				}
+				sess->ranges[i].end = known_file_size;
 			}
 			sess->ranges[i].start = known_file_size - sess->ranges[i].end;
 			sess->ranges[i].end = known_file_size - 1;
@@ -4070,6 +4077,9 @@ resend:
 			read = (u32) gf_fread(sess->buffer, (u32) to_read, sess->resource);
 			//may happen when file writing is in progress
 			if (!read) {
+				if (!sess->file_in_progress && sess->put_in_progress!=1 && sess->file_pos>=sess->file_size) {
+					goto session_done;
+				}
 				sess->last_active_time = gf_sys_clock_high_res();
 				return;
 			}
