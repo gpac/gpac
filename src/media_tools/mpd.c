@@ -2280,7 +2280,7 @@ retry_import:
 				if (desc) {
 					char szChan[10];
 					desc->scheme_id_uri = gf_strdup("urn:mpeg:dash:23003:3:audio_channel_configuration:2011");
-					sprintf(szChan, "%d", num_channels);
+					snprintf(szChan, 10, "%d", num_channels);
 					desc->value = gf_strdup(szChan);
 					if (!rep->audio_channels) rep->audio_channels = gf_list_new();
 					gf_list_add(rep->audio_channels, desc);
