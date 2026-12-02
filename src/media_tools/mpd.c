@@ -5066,7 +5066,7 @@ GF_Err gf_mpd_write_m3u8_master_playlist(GF_MPD const * const mpd, FILE *out, co
 	}
 	sep = strrchr(m3u8_name_rad, '.');
 	if (sep) sep[0] = 0;
-	szVariantName = gf_malloc(sizeof(char) * (100 + strlen(m3u8_name_rad)) );
+	szVariantName = gf_malloc(sizeof(char) * (100 + strlen(m3u8_name_rad) + (rep ? (rep->id ? strlen(rep->id) : 0) : 0)) );
 
 
 	if (mpd->hls_abs_url) {
