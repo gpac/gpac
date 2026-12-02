@@ -137,6 +137,55 @@ static GF_Err ffavf_setup_input(GF_FFAVFilterCtx *ctx, GF_FFAVPid *avpid)
 	return GF_OK;
 }
 
+static int ffavf_set_sink_pixfmt(AVFilterContext *sink, enum AVPixelFormat pfmt)
+{
+#if (LIBAVFILTER_VERSION_MAJOR >= 12)
+	const char *name = av_get_pix_fmt_name(pfmt);
+	//can happen if the gpac pixel format has no ffmpeg counterpart
+	if (!name) return AVERROR(EINVAL);
+	return av_opt_set(sink, "pixel_formats", name, AV_OPT_SEARCH_CHILDREN);
+#else
+	return av_opt_set_bin(sink, "pix_fmts", (uint8_t*)&pfmt, sizeof(pfmt), AV_OPT_SEARCH_CHILDREN);
+#endif
+}
+
+static int ffavf_set_sink_samplefmt(AVFilterContext *sink, enum AVSampleFormat afmt)
+{
+#if (LIBAVFILTER_VERSION_MAJOR >= 12)
+	return av_opt_set(sink, "sample_formats", av_get_sample_fmt_name(afmt), AV_OPT_SEARCH_CHILDREN);
+#else
+	return av_opt_set_bin(sink, "sample_fmts", (uint8_t*)&afmt, sizeof(afmt), AV_OPT_SEARCH_CHILDREN);
+#endif
+}
+
+static int ffavf_set_sink_samplerate(AVFilterContext *sink, u32 sr)
+{
+#if (LIBAVFILTER_VERSION_MAJOR >= 12)
+	char szSR[16];
+	snprintf(szSR, sizeof(szSR), "%d", (int) sr);
+	return av_opt_set(sink, "samplerates", szSR, AV_OPT_SEARCH_CHILDREN);
+#else
+	return av_opt_set_bin(sink, "sample_rates", (uint8_t*)&sr, sizeof(sr), AV_OPT_SEARCH_CHILDREN);
+#endif
+}
+
+static int ffavf_set_sink_channels(AVFilterContext *sink, u32 nb_ch)
+{
+#if (LIBAVFILTER_VERSION_MAJOR >= 12)
+	AVChannelLayout ch_layout;
+	char szLayout[128];
+	int ret;
+	av_channel_layout_default(&ch_layout, (int) nb_ch);
+	ret = av_channel_layout_describe(&ch_layout, szLayout, sizeof(szLayout));
+	av_channel_layout_uninit(&ch_layout);
+	if (ret <= 0)
+		return AVERROR(EINVAL);
+	return av_opt_set(sink, "channel_layouts", szLayout, AV_OPT_SEARCH_CHILDREN);
+#else
+	return av_opt_set_bin(sink, "channels", (uint8_t*)&nb_ch, sizeof(nb_ch), AV_OPT_SEARCH_CHILDREN);
+#endif
+}
+
 static GF_Err ffavf_setup_outputs(GF_Filter *filter, GF_FFAVFilterCtx *ctx)
 {
 	AVFilterInOut *io;
@@ -226,7 +275,7 @@ static GF_Err ffavf_setup_outputs(GF_Filter *filter, GF_FFAVFilterCtx *ctx)
 		if (opid->is_video) {
 			if (ctx->pfmt) {
 				enum AVPixelFormat pfmt = ffmpeg_pixfmt_from_gpac(ctx->pfmt, GF_FALSE);
-				ret = av_opt_set_bin(opid->io_filter_ctx, "pix_fmts", (uint8_t*)&pfmt, sizeof(pfmt), AV_OPT_SEARCH_CHILDREN);
+				ret = ffavf_set_sink_pixfmt(opid->io_filter_ctx, pfmt);
 				if (ret < 0) {
 					GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[FFAVF] Fail to set %s pixel format: %s\n", avf->name, av_err2str(ret) ));
 				}
@@ -234,19 +283,19 @@ static GF_Err ffavf_setup_outputs(GF_Filter *filter, GF_FFAVFilterCtx *ctx)
 		} else {
 			if (ctx->afmt) {
 				enum AVSampleFormat afmt = ffmpeg_audio_fmt_from_gpac(ctx->afmt);
-				ret = av_opt_set_bin(opid->io_filter_ctx, "sample_fmts", (uint8_t*)&afmt, sizeof(afmt), AV_OPT_SEARCH_CHILDREN);
+				ret = ffavf_set_sink_samplefmt(opid->io_filter_ctx, afmt);
 				if (ret < 0) {
 					GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[FFAVF] Fail to set %s audio format: %s\n", avf->name, av_err2str(ret) ));
 				}
 			}
 			if (ctx->sr) {
-				ret = av_opt_set_bin(opid->io_filter_ctx, "sample_rates", (uint8_t*)&ctx->sr, sizeof(ctx->sr), AV_OPT_SEARCH_CHILDREN);
+				ret = ffavf_set_sink_samplerate(opid->io_filter_ctx, ctx->sr);
 				if (ret < 0) {
 					GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[FFAVF] Fail to set %s audio sample rate: %s\n", avf->name, av_err2str(ret) ));
 				}
 			}
 			if (ctx->ch) {
-				ret = av_opt_set_bin(opid->io_filter_ctx, "channels", (uint8_t*)&ctx->ch, sizeof(ctx->ch), AV_OPT_SEARCH_CHILDREN);
+				ret = ffavf_set_sink_channels(opid->io_filter_ctx, ctx->ch);
 				if (ret < 0) {
 					GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[FFAVF] Fail to set %s audio channel layout: %s\n", avf->name, av_err2str(ret) ));
 				}
