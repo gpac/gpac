@@ -2122,6 +2122,8 @@ retry_import:
 			if (elt && import_file) {
 				char *elt_url = elt->init_segment_url ? elt->init_segment_url : elt->url;
 				char *tmp_file = NULL;
+				//set only when a remote segment is downloaded for probing
+				char szWget[GF_MAX_PATH] = { 0 };
 				GF_MediaImporter *import = gf_malloc(sizeof(GF_MediaImporter));
 				if (!import) return GF_OUT_OF_MEM;
 
@@ -2144,9 +2146,11 @@ retry_import:
 					if (tmp_file) {
 						tmp_file++;
 #ifndef GPAC_DISABLE_NETWORK
-						e = gf_dm_wget(elt_url, tmp_file, br_start, br_end, NULL);
+						//tmp_file is the url basename, prefix pid for multi-process
+						snprintf(szWget, sizeof(szWget), "%u_%s", gf_sys_get_process_id(), tmp_file);
+						e = gf_dm_wget(elt_url, szWget, br_start, br_end, NULL);
 						if (e == GF_OK) {
-							import->in_name = tmp_file;
+							import->in_name = szWget;
 						}
 #endif
 					}
@@ -2186,8 +2190,8 @@ retry_import:
 					pe->bandwidth = 128000;
 				}
 
-				if (tmp_file)
-					gf_file_delete(tmp_file);
+				if (szWget[0])
+					gf_file_delete(szWget);
 
 				if (!pe->codecs) {
 					char *codecs = NULL;
@@ -2629,18 +2633,21 @@ GF_Err gf_m3u8_to_mpd(const char *m3u8_file, const char *base_url,
 				//getter->del_session(getter);
 			} else { /* for use in MP4Box */
 				if (strstr(suburl, "://")) {
+					//downloaded in the current directory, named with pid for multi-process
+					char szSubM3u8[64];
+					snprintf(szSubM3u8, sizeof(szSubM3u8), "tmp_%u.m3u8", gf_sys_get_process_id());
 					GF_LOG(GF_LOG_DEBUG, GF_LOG_DASH, ("[M3U8] Downloading %s...\n", suburl));
 #ifndef GPAC_DISABLE_NETWORK
-					e = gf_dm_wget(suburl, "tmp.m3u8", 0, 0, NULL);
+					e = gf_dm_wget(suburl, szSubM3u8, 0, 0, NULL);
 					if (e == GF_OK) {
-						e = gf_m3u8_parse_sub_playlist("tmp.m3u8", &pl, suburl, stream, pe, GF_FALSE);
+						e = gf_m3u8_parse_sub_playlist(szSubM3u8, &pl, suburl, stream, pe, GF_FALSE);
 					} else
 #endif
 					{
 						GF_LOG(GF_LOG_WARNING, GF_LOG_DASH, ("[M3U8] Download failed for %s\n", suburl));
 						e = GF_OK;
 					}
-					gf_file_delete("tmp.m3u8");
+					gf_file_delete(szSubM3u8);
 				} else {
 					e = gf_m3u8_parse_sub_playlist(suburl, &pl, suburl, stream, pe, GF_FALSE);
 				}

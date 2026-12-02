@@ -4476,6 +4476,15 @@ static u32 convert_mpd()
 	} else {
 		e = GF_NOT_SUPPORTED;
 	}
+	//the manifest was read from a per-process temp file: the mpd id must reflect the
+	//input resource, not the temp name, else the output changes from one run to the next
+	if (remote && mpd) {
+		const char *sep = gf_file_basename(inName);
+		if (sep) {
+			gf_free(mpd->ID);
+			mpd->ID = gf_strdup(sep);
+		}
+	}
 	if (!e)
 		gf_mpd_write_file(mpd, outfile);
 
