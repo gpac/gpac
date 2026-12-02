@@ -3293,7 +3293,8 @@ u32 parse_gendoc(char *name, u32 opt)
 	//gen MD
 	if (!opt) {
 		help_flags = GF_PRINTARG_MD | GF_PRINTARG_IS_APP;
-		helpout = gf_fopen("mp4box-gen-opts.md", "w");
+		Bool test_mode = gf_sys_is_test_mode();
+		helpout = test_mode ? stdout : gf_fopen("mp4box-gen-opts.md", "w");
 
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		fprintf(helpout, "# Syntax\n");
@@ -3309,50 +3310,51 @@ u32 parse_gendoc(char *name, u32 opt)
 			gf_sys_print_arg(helpout, help_flags, g_arg, "mp4box-general");
 		}
 
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-import-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-import-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintImportUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-dash-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-dash-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintDASHUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-dump-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-dump-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintExtractUsage();
 		PrintDumpUsage();
 		PrintSplitUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-meta-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-meta-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintMetaUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
 
-		helpout = gf_fopen("mp4box-scene-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-scene-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintEncodeUsage();
 #if !defined(GPAC_DISABLE_STREAMING) && !defined(GPAC_DISABLE_SENG)
 		PrintLiveUsage();
 #endif
 		PrintSWFUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-other-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-other-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintHintUsage();
 		PrintTags();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 	}
 	//gen man
 	else {
 		help_flags = GF_PRINTARG_MAN;
-		helpout = gf_fopen("mp4box.1", "w");
+		Bool test_mode = gf_sys_is_test_mode();
+		helpout = test_mode ? stdout : gf_fopen("mp4box.1", "w");
 
 
 		fprintf(helpout, ".TH MP4Box 1 2019 MP4Box GPAC\n");
@@ -3382,7 +3384,7 @@ u32 parse_gendoc(char *name, u32 opt)
 		".SH SEE ALSO\n"
 		".LP\ngpac(1)\n", GPAC_VERSION, gf_gpac_copyright());
 
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 	}
 	return 1;
 }
@@ -6265,10 +6267,6 @@ int mp4box_main(int argc, char **argv)
 
 	/*init libgpac*/
 	gf_sys_init(mem_track, gpac_profile);
-#ifdef GPAC_CONFIG_ANDROID
-	//prevent destruction of JSRT until we unload the JNI gpac wrapper (see applications/gpac_android/src/main/jni/gpac_jni.cpp)
-	gf_opts_set_key("temp", "static-jsrt", "true");
-#endif
 
 	if (argc < 2) {
 		M4_LOG(GF_LOG_ERROR, ("Not enough arguments - check usage with -h\n"));
