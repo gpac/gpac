@@ -591,31 +591,6 @@ GF_Err gf_sys_init(GF_MemTrackerType mem_tracker_type, const char *profile);
 Closes allocated system resources opened by \ref gf_sys_init.
 \note This can be called several times but systems resources will be closed when no more users are accounted for.
 
-When JavaScript APIs are loaded, the JS runtime is destroyed in this function call.
-If your application needs to reload GPAC a second time after this, you MUST prevent JS runtime destruction otherwise the application will crash due to static JS class definitions refering to freed memory.
-To prevent destruction, make sure you have called
- \code gf_opts_set_key("temp", "static-jsrt", "true"); \endcode
-
-before calling \ref gf_sys_close. For example:
-
-\code
-gf_sys_init(GF_MemTrackerNone, NULL);
-//run your code, eg a filter session
-
-//prevent JSRT destruction
-gf_opts_set_key("temp", "static-jsrt", "true");
-gf_sys_close();
-
-//The JSRT is still valid
-
-gf_sys_init(GF_MemTrackerNone, NULL);
-//run your code, eg another filter session
-
-//do NOT prevent JSRT, parent app will exit after this call
-gf_sys_close();
-
-\endcode
-
  */
 void gf_sys_close();
 

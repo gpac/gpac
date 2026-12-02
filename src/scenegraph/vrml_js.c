@@ -2856,16 +2856,16 @@ static void field_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_fun
 
 #define SETUP_JSCLASS_BASIC(_class, _name) \
 	/*classes are global to runtime*/\
-	if (!_class.class_id) {\
-		JS_NewClassID(&(_class.class_id)); \
+	if (!JS_IsRegisteredClass(js_runtime, _class.class_id)) {\
+		GF_NewClassID(&(_class.class_id)); \
 		_class.class.class_name = _name; \
 		JS_NewClass(js_runtime, _class.class_id, &(_class.class));\
 	}\
 
 #define SETUP_JSCLASS(_class, _name, _proto_funcs, _construct, _finalize, _exotic) \
 	/*classes are global to runtime*/\
-	if (!_class.class_id) {\
-		JS_NewClassID(&(_class.class_id)); \
+	if (!JS_IsRegisteredClass(js_runtime, _class.class_id)) {\
+		GF_NewClassID(&(_class.class_id)); \
 		_class.class.class_name = _name; \
 		_class.class.finalizer = _finalize;\
 		_class.class.exotic = _exotic;\

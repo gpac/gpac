@@ -2137,14 +2137,14 @@ GF_Err gf_fs_load_js_api(JSContext *c, GF_FilterSession *fs)
 	fsjs->owns_api = (fs->js_ctx && (fs->js_ctx != c)) ? GF_FALSE : GF_TRUE;
 
 	//initialize filter class and create a single filter object in global scope
-	if (!fs_class_id) {
-		JS_NewClassID(&fs_class_id);
+	if (!JS_IsRegisteredClass(JS_GetRuntime(c), fs_class_id)) {
+		GF_NewClassID(&fs_class_id);
 		JS_NewClass(rt, fs_class_id, &fs_class);
 
-		JS_NewClassID(&fs_f_class_id);
+		GF_NewClassID(&fs_f_class_id);
 		JS_NewClass(rt, fs_f_class_id, &fs_f_class);
 
-		JS_NewClassID(&jsf_auth_class_id);
+		GF_NewClassID(&jsf_auth_class_id);
 		JS_NewClass(rt, jsf_auth_class_id, &jsf_auth_class);
 	}
 	JSValue proto = JS_NewObjectClass(c, jsf_auth_class_id);

@@ -1922,22 +1922,23 @@ static int js_scene_init(JSContext *c, JSModuleDef *m)
 		scene = n->sgprivate->scenegraph;
 	}
 
-	if (!scene_class_id) {
-		JS_NewClassID(&scene_class_id);
-		JS_NewClass(JS_GetRuntime(c), scene_class_id, &sceneClass);
+	JSRuntime *rt = JS_GetRuntime(c);
+	if (!JS_IsRegisteredClass(rt, scene_class_id)) {
+		GF_NewClassID(&scene_class_id);
+		JS_NewClass(rt, scene_class_id, &sceneClass);
 
-		JS_NewClassID(&odm_class_id);
-		JS_NewClass(JS_GetRuntime(c), odm_class_id, &odmClass);
+		GF_NewClassID(&odm_class_id);
+		JS_NewClass(rt, odm_class_id, &odmClass);
+
+		GF_NewClassID(&gpacevt_class_id);
+		JS_NewClass(JS_GetRuntime(c), gpacevt_class_id, &gpacEvtClass);
+
+		GF_NewClassID(&any_class_id);
+		JS_NewClass(JS_GetRuntime(c), any_class_id, &anyClass);
 	}
 	JSValue proto = JS_NewObjectClass(c, odm_class_id);
 	JS_SetPropertyFunctionList(c, proto, odm_funcs, countof(odm_funcs));
 	JS_SetClassProto(c, odm_class_id, proto);
-
-	JS_NewClassID(&gpacevt_class_id);
-	JS_NewClass(JS_GetRuntime(c), gpacevt_class_id, &gpacEvtClass);
-
-	JS_NewClassID(&any_class_id);
-	JS_NewClass(JS_GetRuntime(c), any_class_id, &anyClass);
 
 	JSValue global = JS_GetGlobalObject(c);
 

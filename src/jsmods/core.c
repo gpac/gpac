@@ -156,12 +156,17 @@ void gf_js_delete_context(JSContext *ctx)
 	}
 }
 
+#ifndef GPAC_DISABLE_ISOM_DUMP
+void gf_isom_dump_js_cleanup();
+#endif
+
+GF_List *all_js_classes = NULL;
+
 void gf_js_delete_runtime()
 {
-	//prevent destruction of the runtime if asked (used for android)
-	if (gf_opts_get_bool("temp", "static-jsrt"))
-		return;
-
+#ifndef GPAC_DISABLE_ISOM_DUMP
+	gf_isom_dump_js_cleanup();
+#endif
 	if (js_rt) {
 		qjs_uninit_runtime_libc(js_rt->js_runtime);
 		JS_FreeRuntime(js_rt->js_runtime);
@@ -172,6 +177,12 @@ void gf_js_delete_runtime()
 		gf_free(js_rt);
 		js_rt = NULL;
 	}
+	while (gf_list_count(all_js_classes)) {
+		JSClassID *pclass_id = gf_list_pop_back(all_js_classes);
+		*pclass_id = 0;
+	}
+	gf_list_del(all_js_classes);
+	all_js_classes = NULL;
 }
 
 void gf_js_call_gc(JSContext *c)
@@ -186,6 +197,13 @@ Bool gf_js_context_is_valid(JSContext *ctx)
 	if (gf_list_find(js_rt->allocated_contexts, ctx) < 0)
 		return GF_FALSE;
 	return GF_TRUE;
+}
+
+JSClassID GF_NewClassID(JSClassID *pclass_id)
+{
+	if (!all_js_classes) all_js_classes = gf_list_new();
+	if (gf_list_find(all_js_classes, pclass_id)<0) gf_list_add(all_js_classes, pclass_id);
+	return JS_NewClassID(pclass_id);
 }
 
 /*
@@ -978,7 +996,7 @@ static JSValue bitstream_constructor(JSContext *ctx, JSValueConst new_target, in
 
 //// RMTClient js class ////
 
-static JSClassID js_sys_rmt_client_class_id;
+static JSClassID js_sys_rmt_client_class_id = 0;
 
 
 static JSValue js_sys_enable_rmtws(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -4314,8 +4332,11 @@ static JSValue fileio_constructor(JSContext *ctx, JSValueConst new_target, int a
 	ioctx->factory->root = ioctx;
 
 	parent = jsf_get_script_filename(ctx);
-	full_url = gf_url_concatenate(parent, url);
-
+	if (!strncmp(url, "gpac://", 7)) {
+		full_url = gf_url_concatenate(NULL, url+7);
+	} else {
+		full_url = gf_url_concatenate(parent, url);
+	}
 	if (JS_IsUndefined(ioctx->factory->write)) {
 		ioctx->gfio = gf_fileio_new((char *) full_url, ioctx, jsfio_open, jsfio_seek, jsfio_read, NULL, jsfio_tell, jsfio_eof, NULL);
 	} else if (JS_IsUndefined(ioctx->factory->read)) {
@@ -4330,7 +4351,7 @@ static JSValue fileio_constructor(JSContext *ctx, JSValueConst new_target, int a
 
 static void js_core_gc_mark(JSRuntime *rt, JSValueConst this_val, JS_MarkFunc *mark_func)
 {
-	if (js_rt->log_ctx) {
+	if (js_rt && js_rt->log_ctx) {
 		// JS_MarkValue(rt, js_rt->log_fun, mark_func);
 		// JS_MarkValue(rt, js_rt->log_obj, mark_func);
 	}
@@ -4344,24 +4365,28 @@ JSClassDef coreClass = {
 static int js_gpaccore_init(JSContext *ctx, JSModuleDef *m)
 {
 	JSValue proto, ctor;
-	if (!bitstream_class_id) {
-		JS_NewClassID(&bitstream_class_id);
-		JS_NewClass(JS_GetRuntime(ctx), bitstream_class_id, &bitstreamClass);
+	JSRuntime *rt = JS_GetRuntime(ctx);
+	if (!JS_IsRegisteredClass(rt, bitstream_class_id)) {
+		GF_NewClassID(&bitstream_class_id);
+		JS_NewClass(rt, bitstream_class_id, &bitstreamClass);
 
-		JS_NewClassID(&sha1_class_id);
-		JS_NewClass(JS_GetRuntime(ctx), sha1_class_id, &sha1Class);
+		GF_NewClassID(&sha1_class_id);
+		JS_NewClass(rt, sha1_class_id, &sha1Class);
 
-		JS_NewClassID(&file_class_id);
-		JS_NewClass(JS_GetRuntime(ctx), file_class_id, &fileClass);
+		GF_NewClassID(&file_class_id);
+		JS_NewClass(rt, file_class_id, &fileClass);
 
-		JS_NewClassID(&amix_class_id);
-		JS_NewClass(JS_GetRuntime(ctx), amix_class_id, &amixClass);
+		GF_NewClassID(&amix_class_id);
+		JS_NewClass(rt, amix_class_id, &amixClass);
 
-		JS_NewClassID(&fileio_class_id);
-		JS_NewClass(JS_GetRuntime(ctx), fileio_class_id, &fileioClass);
+		GF_NewClassID(&fileio_class_id);
+		JS_NewClass(rt, fileio_class_id, &fileioClass);
 
-		JS_NewClassID(&core_class_id);
-		JS_NewClass(JS_GetRuntime(ctx), core_class_id, &coreClass);
+		GF_NewClassID(&core_class_id);
+		JS_NewClass(rt, core_class_id, &coreClass);
+
+		GF_NewClassID(&js_sys_rmt_client_class_id);
+		JS_NewClass(rt, js_sys_rmt_client_class_id, &js_sys_rmt_client_class);
 	}
 
 	//JSValue core_o = JS_NewObject(ctx);
@@ -4437,8 +4462,6 @@ static int js_gpaccore_init(JSContext *ctx, JSModuleDef *m)
 	JS_SetModuleExport(ctx, m, "FileIO", ctor);
 
 	//RMTClient constructor
-	JS_NewClassID(&js_sys_rmt_client_class_id);
-	JS_NewClass(JS_GetRuntime(ctx), js_sys_rmt_client_class_id, &js_sys_rmt_client_class);
 	proto = JS_NewObjectClass(ctx, js_sys_rmt_client_class_id);
 	JS_SetPropertyFunctionList(ctx, proto, js_sys_rmt_client_funcs, countof(js_sys_rmt_client_funcs));
 	JS_SetClassProto(ctx, js_sys_rmt_client_class_id, proto);

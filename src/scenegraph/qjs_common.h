@@ -64,6 +64,8 @@ JSValue js_print(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *
 
 void js_load_constants(JSContext *ctx, JSValue global_obj);
 
+JSClassID GF_NewClassID(JSClassID *pclass_id);
+
 /********************************************
 
 	SceneGraph JS tools
