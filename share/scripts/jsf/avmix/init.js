@@ -301,6 +301,7 @@ filter.set_arg({ name: "gpu", desc: `enable GPU usage
 filter.set_arg({ name: "thread", desc: "use threads for software rasterizer (-1 for all available cores)", type: GF_PROP_SINT, def: "-1", hint:"expert"} );
 filter.set_arg({ name: "lwait", desc: "timeout in ms before considering no signal is present", type: GF_PROP_UINT, def: "1000", hint:"expert"} );
 filter.set_arg({ name: "ltimeout", desc: "timeout in ms before restarting child processes", type: GF_PROP_UINT, def: "4000", hint:"expert"} );
+filter.set_arg({ name: "first_port", desc: "first port used to build tcp/tcpu endpoints for child processes, 0 for auto", type: GF_PROP_UINT, def: "0", hint:"expert"} );
 filter.set_arg({ name: "maxdur", desc: "run for given seconds and exit, will not abort if 0 (used for live mode tests)", type: GF_PROP_DOUBLE, def: "0", hint:"expert"} );
 filter.set_arg({ name: "updates", desc: "local JSON files for playlist updates", type: GF_PROP_STRING, hint:"advanced"} );
 filter.set_arg({ name: "maxdepth", desc: "maximum depth of a branch in the scene graph", type: GF_PROP_UINT, def: "100", hint:"expert"} );
@@ -3423,7 +3424,8 @@ function disable_source(s)
 }
 
 let current_pipe = 1;
-let current_port = 2000;
+//resolved on first use: from the filter/playlist option if set, or from the process id
+let current_port = 0;
 
 function apply_links(links, target, fchain)
 {
@@ -3506,7 +3508,8 @@ function open_source(s)
 		}
 
 		if (port==='pipe') {
-			src.local_pipe = "gpipe_avmix_" + current_pipe;
+			//suffix with process pid to avoid same pipe used in parallel runs
+			src.local_pipe = "gpipe_avmix_" + sys.pid + "_" + current_pipe;
 			local_filter = "pipe://" + src.local_pipe + ":mkp:sigflush:block_size=10M";
 			if (s.keep_alive) {
 				local_filter += ':ka';
@@ -3517,6 +3520,10 @@ function open_source(s)
 			src_url += "gpac src=";
 		}
 		else if ((port==='tcp') || (port==='tcpu'))  {
+			//auto: use the filter/playlist option if set, otherwise derive a base from
+			//the process id so that concurrent sessions don't bind the same port
+			if (!current_port)
+				current_port = filter.first_port ? filter.first_port : (30000 + (sys.pid % 2000));
 			local_filter = port+"://127.0.0.1:" + current_port + "/:listen";
 			if (s.keep_alive) {
 				local_filter += ':ka';
@@ -4139,7 +4146,7 @@ function parse_config(pl)
 		else if (propertyName == 'pfmt') filter.pfmt = pl.pfmt;
 		else if (propertyName == 'afmt') filter.afmt = pl.afmt;
 		else if ( (propertyName == 'thread') || (propertyName == 'lwait') || (propertyName == 'ltimeout')
-			 || (propertyName == 'sr') || (propertyName == 'ch') || (propertyName == 'alen') || (propertyName == 'maxdur')
+			 || (propertyName == 'sr') || (propertyName == 'ch') || (propertyName == 'alen') || (propertyName == 'maxdur') || (propertyName == 'first_port')
 		) {
 			if (typeof pl[propertyName]  != 'number') print(GF_LOG_WARNING, "Expecting number for option \`" + propertyName + "\` in playlist config, ignoring");
 			else filter[propertyName] = pl[propertyName];
