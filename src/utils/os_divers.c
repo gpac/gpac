@@ -405,20 +405,41 @@ u32 gf_rand()
 #include <sys/stat.h>
 #endif
 
+static s64 ntp_shift_sec = 0;
+static s32 ntp_shift_ms = 0;
+
+GF_EXPORT
+void gf_net_set_ntp_shift(s64 shift_ms)
+{
+	s64 s = shift_ms / 1000;
+	s32 r = (s32) (shift_ms % 1000);
+	if (r < 0) {
+		r += 1000;
+		s -= 1;
+	}
+	ntp_shift_sec = s;
+	ntp_shift_ms = r;
+}
+
 GF_EXPORT
 void gf_utc_time_since_1970(u32 *sec, u32 *msec)
 {
 #if defined (WIN32) && !defined(_WIN32_WCE)
 	struct _timeb	tb;
 	_ftime( &tb );
-	*sec = (u32) tb.time;
-	*msec = tb.millitm;
+	*sec = (u32) (tb.time + ntp_shift_sec);
+	*msec = (u32) (tb.millitm + ntp_shift_ms);
 #else
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
-	*sec = (u32) tv.tv_sec;
-	*msec = tv.tv_usec/1000;
+	*sec = (u32) (tv.tv_sec + ntp_shift_sec);
+	*msec = (u32) (tv.tv_usec/1000 + ntp_shift_ms);
 #endif
+	//clock and shift remainders are both in [0, 999], so a single carry is enough
+	if (*msec >= 1000) {
+		*msec -= 1000;
+		*sec += 1;
+	}
 }
 
 GF_EXPORT
@@ -1048,7 +1069,7 @@ GF_Err gf_sys_set_args(s32 argc, const char **argv)
 			}
 #endif
 			else if (!stricmp(arg, "-ntp-shift")) {
-				s32 shift = arg_val ? atoi(arg_val) : 0;
+				s64 shift = arg_val ? (s64) atoll(arg_val) : 0;
 				gf_net_set_ntp_shift(shift);
 				if (!use_sep) i += 1;
 			} else if (gf_opts_load_option(arg, arg_val, &consumed, &e)) {
@@ -2645,14 +2666,6 @@ GF_Err gf_global_resource_unlock(GF_GlobalLock * lock) {
 #endif //global lock uni-used
 
 
-static u32 ntp_shift = GF_NTP_SEC_1900_TO_1970;
-
-GF_EXPORT
-void gf_net_set_ntp_shift(s32 shift)
-{
-	ntp_shift = GF_NTP_SEC_1900_TO_1970 + shift;
-}
-
 /*
 		NTP tools
 */
@@ -2660,17 +2673,23 @@ GF_EXPORT
 void gf_net_get_ntp(u32 *sec, u32 *frac)
 {
 	u64 frac_part;
+	s64 shift_sec = ntp_shift_sec;
 	struct timeval now;
 	gettimeofday(&now, NULL);
-	if (sec) {
-		*sec = (u32) (now.tv_sec) + ntp_shift;
+
+	frac_part = now.tv_usec * 0xFFFFFFFFULL;
+	frac_part /= 1000000;
+	//add the sub-second part of the shift, carrying over to the seconds side
+	frac_part += ((u64) ntp_shift_ms * 0xFFFFFFFFULL) / 1000000;
+	if (frac_part > 0xFFFFFFFFULL) {
+		frac_part -= 0xFFFFFFFFULL;
+		shift_sec += 1;
 	}
 
-	if (frac) {
-		frac_part = now.tv_usec * 0xFFFFFFFFULL;
-		frac_part /= 1000000;
+	if (frac)
 		*frac = (u32) ( frac_part );
-	}
+	if (sec)
+		*sec = (u32) ((s64) now.tv_sec + GF_NTP_SEC_1900_TO_1970 + shift_sec);
 }
 
 GF_EXPORT

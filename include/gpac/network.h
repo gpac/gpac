@@ -304,12 +304,12 @@ void gf_net_get_ntp(u32 *sec, u32 *frac);
 u64 gf_net_get_ntp_ms();
 
 /*!
-\brief offsets NTP time by a given amount of seconds
+\brief offsets NTP time by a given amount of milliseconds
 
-Offsets NTP time of the system by a given amount of seconds in the future or the past (default value is 0).
-\param sec seconds to add or remove to the system NTP
+Offsets NTP time of the system by a given amount of milliseconds in the future or the past (default value is 0).
+\param shift_ms milliseconds to add or remove to the system NTP
  */
-void gf_net_set_ntp_shift(s32 sec);
+void gf_net_set_ntp_shift(s64 shift_ms);
 
 /*!
 \brief gets NTP time
