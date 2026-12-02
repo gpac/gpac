@@ -4408,15 +4408,20 @@ static u32 convert_mpd()
 	Bool remote = GF_FALSE;
 	GF_MPD *mpd;
 	char *mpd_base_url = NULL;
+	//make the temp file name unique, use pid
+	char szM3u8File[64];
+	snprintf(szM3u8File, sizeof(szM3u8File), "tmp_main_%u.m3u8", gf_sys_get_process_id());
 	if (!strnicmp(inName, "http://", 7) || !strnicmp(inName, "https://", 8)) {
 #ifndef GPAC_DISABLE_NETWORK
-		e = gf_dm_wget(inName, "tmp_main.m3u8", 0, 0, &mpd_base_url);
+		e = gf_dm_wget(inName, szM3u8File, 0, 0, &mpd_base_url);
 #else
 		e = GF_NOT_SUPPORTED;
 #endif
 		if (e != GF_OK) {
 			M4_LOG(GF_LOG_ERROR, ("Cannot retrieve M3U8 (%s): %s\n", inName, gf_error_to_string(e)));
 			if (mpd_base_url) gf_free(mpd_base_url);
+			//wget may have created the file before failing, remove it
+			gf_file_delete(szM3u8File);
 			return mp4box_cleanup(1);
 		}
 		remote = GF_TRUE;
@@ -4448,7 +4453,7 @@ static u32 convert_mpd()
 		M4_LOG(GF_LOG_ERROR, ("[DASH] Error: MPD creation problem %s\n", gf_error_to_string(e)));
 		mp4box_cleanup(1);
 	}
-	FILE *f = gf_fopen(remote ? "tmp_main.m3u8" : inName, "r");
+	FILE *f = gf_fopen(remote ? szM3u8File : inName, "r");
 	u32 manif_type = 0;
 	if (f) {
 		char szDATA[1000];
@@ -4465,9 +4470,9 @@ static u32 convert_mpd()
 	}
 
 	if (manif_type==1) {
-		e = gf_m3u8_to_mpd(remote ? "tmp_main.m3u8" : inName, mpd_base_url ? mpd_base_url : inName, outfile, 0, "video/mp2t", GF_TRUE, use_url_template, segment_timeline, NULL, mpd, GF_TRUE, GF_TRUE);
+		e = gf_m3u8_to_mpd(remote ? szM3u8File : inName, mpd_base_url ? mpd_base_url : inName, outfile, 0, "video/mp2t", GF_TRUE, use_url_template, segment_timeline, NULL, mpd, GF_TRUE, GF_TRUE);
 	} else if (manif_type==2) {
-		e = gf_mpd_smooth_to_mpd(remote ? "tmp_main.m3u8" : inName, mpd, mpd_base_url ? mpd_base_url : inName);
+		e = gf_mpd_smooth_to_mpd(remote ? szM3u8File : inName, mpd, mpd_base_url ? mpd_base_url : inName);
 	} else {
 		e = GF_NOT_SUPPORTED;
 	}
@@ -4480,7 +4485,7 @@ static u32 convert_mpd()
 		gf_free(mpd_base_url);
 
 	if (remote) {
-		gf_file_delete("tmp_main.m3u8");
+		gf_file_delete(szM3u8File);
 	}
 	if (e != GF_OK) {
 		M4_LOG(GF_LOG_ERROR, ("Error converting %s (%s) to MPD (%s): %s\n", (manif_type==1) ? "HLS" : "Smooth",  inName, outfile, gf_error_to_string(e)));
@@ -6914,7 +6919,12 @@ int mp4box_main(int argc, char **argv)
 				gf_strcpy(outfile, tmp_dir);
 				if (!strchr("\\/", tmp_dir[strlen(tmp_dir)-1])) gf_strcat(outfile, "/");
 			}
-			if (!pack_file) gf_strcat(outfile, "out_");
+			//make the temp file name unique, use pid
+			if (!pack_file) {
+				char szPid[32];
+				snprintf(szPid, sizeof(szPid), "out_%u_", gf_sys_get_process_id());
+				gf_strcat(outfile, szPid);
+			}
 			gf_strcat(outfile, rel_name ? rel_name + 1 : inName);
 
 			if (pack_file) {
