@@ -245,18 +245,23 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
 		u32 pos = (u32) gf_bs_get_position(bs);
 
 		if (type==GF_4CC('c','m','p','d')) {
-                        if (size < 12) {
+                        u32 nb_comp_defs;
+                        u64 box_end;
+
+                        if (has_cmpd || size < 12 ||
+                            (u64)(size - 8) > gf_bs_available(bs)) {
                                 *out_err = GF_NON_COMPLIANT_BITSTREAM;
                                 goto exit;
                         }
                         s32 bsize = (u32) size - 8;
+                        box_end = gf_bs_get_position(bs) + (u64)bsize;
 
-			uncv->nb_comp_defs = gf_bs_read_u32(bs);
-                        if (uncv->nb_comp_defs > (u32)((bsize - 4) / 2)) {
+                        nb_comp_defs = gf_bs_read_u32(bs);
+                        if (nb_comp_defs > (u32)((bsize - 4) / 2)) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
-                        if ((size_t)uncv->nb_comp_defs >
+                        if ((size_t)nb_comp_defs >
                             ((size_t)-1) / sizeof(UNCVComponentDefinition)) {
                                 *out_err = GF_OUT_OF_MEM;
                                 goto exit;
@@ -264,18 +269,27 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
                         {
                                 size_t comp_defs_size =
                                         sizeof(UNCVComponentDefinition) *
-                                        (size_t)uncv->nb_comp_defs;
+                                        (size_t)nb_comp_defs;
                                 uncv->comp_defs = gf_malloc(comp_defs_size);
                                 if (!uncv->comp_defs) {
                                         *out_err = GF_OUT_OF_MEM;
                                         goto exit;
                                 }
+                                uncv->nb_comp_defs = nb_comp_defs;
                                 memset(uncv->comp_defs, 0, comp_defs_size);
                         }
-			for (i=0; i<uncv->nb_comp_defs; i++) {
+                        for (i=0; i<uncv->nb_comp_defs; i++) {
+                                if (gf_bs_get_position(bs) + 2 > box_end) {
+                                        *out_err = GF_NON_COMPLIANT_BITSTREAM;
+                                        goto exit;
+                                }
 				uncv->comp_defs[i].type = gf_bs_read_u16(bs);
 				if (uncv->comp_defs[i].type>=0x8000) {
 					uncv->comp_defs[i].uri = gf_bs_read_utf8(bs);
+                                        if (gf_bs_get_position(bs) > box_end) {
+                                                *out_err = GF_NON_COMPLIANT_BITSTREAM;
+                                                goto exit;
+                                        }
 				}
 			}
 			has_cmpd=1;
