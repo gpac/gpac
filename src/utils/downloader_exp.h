@@ -34,7 +34,7 @@
 
 #include <gpac/download.h>
 
-#if !defined(GPAC_DISABLE_NETWORK) || !defined(GPAC_CONFIG_EMSCRIPTEN)
+#if !defined(GPAC_DISABLE_NETWORK)
 
 //socket and SSL context ownership is transfered to the download session object
 GF_DownloadSession *gf_dm_sess_new_server(GF_DownloadManager *dm, GF_Socket *server, void *ssl_ctx, gf_dm_user_io user_io, void *usr_cbk, Bool async, GF_Err *e);
@@ -97,6 +97,6 @@ void gf_dm_sess_set_callback(GF_DownloadSession *sess, gf_dm_user_io user_io, vo
 s32 gf_dm_quic_next_wake(GF_QuicServer *qs);
 #endif
 
-#endif // GPAC_CONFIG_EMSCRIPTEN || GPAC_DISABLE_NETWORK
+#endif // GPAC_DISABLE_NETWORK
 
 #endif //_DOWNLOADER_EXP_H_
