@@ -4139,8 +4139,8 @@ session_done:
 	if (sess->put_in_progress==2)
 		close_session = GF_TRUE;
 
-	if (ctx->quit)
-		close_session = GF_TRUE;
+	//quit does not force a close here: the session ends when the client closes
+	//it, and the server exits once no session is left (see httpout_process)
 
 	if (!sess->done) {
 		if (!sess->http_type && sess->use_chunk_transfer) {
@@ -4943,6 +4943,14 @@ static void httpout_process_inputs(GF_HTTPOutCtx *ctx)
 
 		//prune files (does nothing if waiting for reply
 		httpout_prune_files(ctx, in);
+		//shutdown PID if server is shuting down (:quit activated)
+		if (ctx->done) {
+			GF_FilterEvent evt;
+			gf_filter_pid_set_discard(in->ipid, GF_TRUE);
+			GF_FEVT_INIT(evt, GF_FEVT_STOP, in->ipid);
+			gf_filter_pid_send_event(in->ipid, &evt);
+			continue;
+		}
 
 next_pck:
 		skip_start = GF_FALSE;
@@ -5700,7 +5708,7 @@ static const GF_FilterArgs HTTPOutArgs[] =
 	{ OFFS(timeout), "timeout in seconds for persistent connections (0 disable timeout)", GF_PROP_UINT, "30", NULL, GF_FS_ARG_HINT_ADVANCED},
 	{ OFFS(ext), "set extension for graph resolution, regardless of file extension", GF_PROP_NAME, NULL, NULL, GF_FS_ARG_HINT_ADVANCED},
 	{ OFFS(mime), "set mime type for graph resolution", GF_PROP_NAME, NULL, NULL, GF_FS_ARG_HINT_EXPERT},
-	{ OFFS(quit), "exit server once all input PIDs are done and client disconnects (for test purposes)", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT},
+	{ OFFS(quit), "exit server once all connections are closed (for test purposes)", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT},
 	{ OFFS(post), "use POST instead of PUT for uploading files", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT},
 	{ OFFS(dlist), "enable HTML listing for GET requests on directories", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT},
 	{ OFFS(sutc), "insert server UTC in response headers as `Server-UTC: VAL_IN_MS`", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT},
