@@ -105,7 +105,10 @@ typedef struct
 	GF_List *sessions, *active_sessions;
 	GF_List *inputs;
 
-	s32 next_wake_us;
+	//shortest delay requested for the next pass, in us; -1 when none. Set through httpout_ask_wake
+	s32 wake_request_us;
+	//set when an event will wake us (new input packet), to skip the default polling
+	Bool no_reschedule;
 	char *ip;
 	Bool done;
 	struct __httpout_input *dst_in;
@@ -523,6 +526,32 @@ static void httpout_mark_session_done(GF_HTTPOutSession *sess)
 	sess->async_pending = 0;
 }
 
+// return true when a session was touched within window_us
+static Bool httpout_has_recent_activity(GF_HTTPOutCtx *ctx, u64 window_us)
+{
+	u32 i, count = gf_list_count(ctx->active_sessions);
+	u64 now = gf_sys_clock_high_res();
+	for (i=0; i<count; i++) {
+		GF_HTTPOutSession *sess = gf_list_get(ctx->active_sessions, i);
+		if (now - sess->last_active_time < window_us) return GF_TRUE;
+	}
+	return GF_FALSE;
+}
+
+// Ask to be rescheduled within given microseconds
+static void httpout_ask_wake(GF_HTTPOutCtx *ctx, u32 us)
+{
+	if ((ctx->wake_request_us < 0) || ((s32) us < ctx->wake_request_us))
+		ctx->wake_request_us = (s32) us;
+}
+
+// Drop the wake requests made so far this pass
+static void httpout_cancel_wake(GF_HTTPOutCtx *ctx)
+{
+	ctx->wake_request_us = -1;
+	ctx->no_reschedule = GF_TRUE;
+}
+
 static Bool httpout_sess_flush_close(GF_HTTPOutSession *sess, Bool close_session, Bool from_cbk)
 {
 	if (!sess->blockio) {
@@ -533,7 +562,7 @@ static Bool httpout_sess_flush_close(GF_HTTPOutSession *sess, Bool close_session
 		}
 		GF_Err e = gf_dm_sess_flush_close(sess->http_sess);
 		if (e == GF_IP_NETWORK_EMPTY) {
-			sess->ctx->next_wake_us = 1;
+			httpout_ask_wake(sess->ctx, 1);
 			return GF_FALSE;
 		}
 		//done closing, restore close_session flag
@@ -3012,7 +3041,7 @@ static Bool on_h3_accept(void *udta, GF_DownloadSession *http_sess, const char *
 
 	GF_LOG(GF_LOG_INFO, GF_LOG_HTTP, ("[HTTPOut] Accepting new QUIC connection from %s\n", sess->peer_address));
 	//ask immediate reschedule
-	ctx->next_wake_us = 1;
+	httpout_ask_wake(ctx, 1);
 	return GF_TRUE;
 }
 #endif
@@ -3103,7 +3132,7 @@ check_next_conn:
 
 	GF_LOG(GF_LOG_INFO, GF_LOG_HTTP, ("[HTTPOut] Accepting new %sconnection from %s\n", ssl_c ? " TLS" : "", sess->peer_address));
 	//ask immediate reschedule
-	ctx->next_wake_us = 1;
+	httpout_ask_wake(ctx, 1);
 
 	goto check_next_conn;
 }
@@ -3721,24 +3750,24 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 		return;
 	}
 
-#ifdef GPAC_HAS_QJS
 	if (sess->cbk_throttle) {
 		if (sess->next_process_clock) {
 			if (gf_sys_clock_high_res() < sess->next_process_clock) {
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				return;
 			}
 			sess->next_process_clock=0;
 		} else {
-			s32 next_time = sess->cbk_throttle(sess->rt_udta, sess->nb_bytes, sess->body_or_file ? (u32) strlen(sess->body_or_file) : sess->file_size);
+			u32 next_time = sess->cbk_throttle(sess->rt_udta, sess->nb_bytes, sess->body_or_file ? (u32) strlen(sess->body_or_file) : sess->file_size);
 			if (next_time>0) {
+				//max 10s 
+				if (next_time>10000000) next_time=10000000;
 				sess->next_process_clock = gf_sys_clock_high_res()+next_time;
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				return;
 			}
 		}
 	}
-#endif
 
 
 	//upload session (PUT, POST)
@@ -3765,7 +3794,7 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 			if (!write_e) {
 				sess->last_active_time = gf_sys_clock_high_res();
 				//reschedule asap
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 
 				//if PUT/POST does not use chunk-transfer, monitor content length if set
 				if (!sess->use_chunk_transfer && sess->content_length) {
@@ -3791,7 +3820,7 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 				e = write_e;
 			}
 		} else if (e==GF_IP_NETWORK_EMPTY) {
-			ctx->next_wake_us = 500;
+			httpout_ask_wake(ctx, 500);
 			sess->last_active_time = gf_sys_clock_high_res();
 			//httpout_check_connection(sess);
 			return;
@@ -3920,7 +3949,7 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 		//if http2, data might have been received on this session while processing another session
 		if (!sess->http_type && !gf_sk_group_sock_is_set(ctx->sg, sess->socket, GF_SK_SELECT_READ)) {
 			//session is in progress, reschedule asap
-			if (!sess->done) ctx->next_wake_us = 1;
+			if (!sess->done) httpout_ask_wake(ctx, 1);
 			return;
 		}
 		e = gf_dm_sess_process(sess->http_sess);
@@ -3939,7 +3968,7 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 
 		sess->last_active_time = gf_sys_clock_high_res();
 		//reschedule asap
-		ctx->next_wake_us = 1;
+		httpout_ask_wake(ctx, 1);
 
 		//request has been process, if not an upload we don't need the session anymore
 		//otherwise we use the session to parse transfered data
@@ -3973,12 +4002,12 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 	}
 
 	if (sess->socket && !gf_sk_group_sock_is_set(ctx->sg, sess->socket, GF_SK_SELECT_WRITE)) {
-		ctx->next_wake_us = 1;
+		httpout_ask_wake(ctx, 1);
 		return;
 	}
 	//flush session if async, with no select
 	if (gf_dm_sess_flush_async(sess->http_sess, GF_TRUE)==GF_IP_NETWORK_EMPTY) {
-		ctx->next_wake_us = 1;
+		httpout_ask_wake(ctx, 1);
 		return;
 	}
 	//resource is not set
@@ -4045,7 +4074,7 @@ resend:
 		s32 nb_read = sess->cbk_read(sess->rt_udta, sess->buffer, sess->ctx->block_size);
 
 		if (nb_read<0) {
-			ctx->next_wake_us = 1000;
+			httpout_ask_wake(ctx, 1000);
 			GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[HTTPOut] sess %s no data\n", sess->path ? sess->path : sess->req_url));
 			return;
 		}
@@ -4057,7 +4086,7 @@ resend:
 	if (to_read) {
 		u64 remain = to_read;
 		//reschedule asap while we send
-		ctx->next_wake_us = 1;
+		httpout_ask_wake(ctx, 1);
 
 		if (to_read > (u64) sess->ctx->block_size)
 			to_read = (u64) sess->ctx->block_size;
@@ -4111,7 +4140,7 @@ resend:
 			if (!file_in_progress && last_range && (remain==read)) {
 				if (sess->http_type && (gf_dm_sess_flush_async(sess->http_sess, GF_FALSE)!=GF_OK)) {
 					sess->last_active_time = gf_sys_clock_high_res();
-					ctx->next_wake_us = 1;
+					httpout_ask_wake(ctx, 1);
 					return;
 				}
 				goto session_done;
@@ -4121,7 +4150,7 @@ resend:
 				goto resend;
 			}
 		}
-		ctx->next_wake_us=1;
+		httpout_ask_wake(ctx, 1);
 		return;
 	}
 	//file not done yet ...
@@ -4799,7 +4828,7 @@ retry:
 		}
 	}
 	//don't reschedule, we will be notified when new packets are ready
-	ctx->next_wake_us = -1;
+	httpout_cancel_wake(ctx);
 	return out;
 }
 
@@ -4959,12 +4988,12 @@ next_pck:
 		no_cte_no_llhas = GF_FALSE;
 		//if waiting for reply (llhas or regular), flush if possible, otherwise postpone
 		if (in->flush_close_llhas && !httpout_close_upload(ctx, in, GF_TRUE)) {
-			ctx->next_wake_us = 10;
+			httpout_ask_wake(ctx, 10);
 			keep_alive=GF_TRUE;
 			continue;
 		}
 		if (in->flush_close && !httpout_close_upload(ctx, in, GF_FALSE)) {
-			ctx->next_wake_us = 10;
+			httpout_ask_wake(ctx, 10);
 			keep_alive=GF_TRUE;
 			continue;
 		}
@@ -4974,11 +5003,11 @@ next_pck:
 			continue;
 		}
 		if (gf_dm_sess_flush_async(in->upload, GF_TRUE) == GF_IP_NETWORK_EMPTY) {
-			ctx->next_wake_us = 1;
+			httpout_ask_wake(ctx, 1);
 			continue;
 		}
 		if (gf_dm_sess_flush_async(in->llhas_upload, GF_TRUE) == GF_IP_NETWORK_EMPTY) {
-			ctx->next_wake_us = 1;
+			httpout_ask_wake(ctx, 1);
 			continue;
 		}
 
@@ -5001,10 +5030,11 @@ next_pck:
 			}
 			if (!no_cte_flush) {
 				nb_nopck++;
-				ctx->next_wake_us = 1000;
-				//test mode, don't destroy too early
+				//test mode, don't destroy too early: relax the polling instead of asking for it
 				if (ctx->hold && gf_sys_is_test_mode() && (gf_list_count(ctx->sessions)==1))
-					ctx->next_wake_us = 50000;
+					httpout_ask_wake(ctx, 50000);
+				else
+					httpout_ask_wake(ctx, 1000);
 				continue;
 			}
 		}
@@ -5031,7 +5061,7 @@ next_pck:
 			if ((p || no_cte_flush) && in->no_cte_llhas_cache_size) {
 				pck = in->no_cte_llhas_cache;
 				in->file_size = in->no_cte_llhas_cache_size;
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				start = end = GF_FALSE;
 				no_cte_frag_push = GF_TRUE;
 				//we always push LLHAS frag first, so we will need to fake an open on the regular fragment to properly setup segment name
@@ -5047,7 +5077,7 @@ next_pck:
 				pck = in->no_cte_cache;
 				start = end = GF_TRUE;
 				in->file_size = in->no_cte_cache_size;
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				//disable writing LLHAS data
 				no_cte_no_llhas = GF_TRUE;
 			}
@@ -5085,7 +5115,7 @@ next_pck:
 				}
 
 				gf_filter_pid_drop_packet(in->ipid);
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				if (end) in->no_cte_flush_pending = GF_TRUE;
 				continue;
 			}
@@ -5317,7 +5347,7 @@ next_pck:
 		in->write_not_ready=GF_FALSE;
 		if (!httpout_input_write_ready(ctx, in)) {
 			in->write_not_ready=GF_TRUE;
-			ctx->next_wake_us = 1;
+			httpout_ask_wake(ctx, 1);
 			GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[HTTPOut] push socket not ready\n"));
 			continue;
 		}
@@ -5438,7 +5468,7 @@ next_pck:
 			} else {
 				GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[HTTPOut] No data associated with packet, cannot write\n"));
 			}
-			ctx->next_wake_us = 1;
+			httpout_ask_wake(ctx, 1);
 		} else if (pck_size) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_HTTP, ("[HTTPOut] output handle is not opened, discarding %d bytes\n", pck_size));
 		}
@@ -5466,7 +5496,7 @@ packet_done:
 	}
 	//push mode and no packets on inputs, do not ask for RT reschedule (we will get called if new packets are to be processed)
 	if ((nb_nopck==count) && (ctx->hmode==MODE_PUSH))
-		ctx->next_wake_us = -1;
+		httpout_cancel_wake(ctx);
 
 	if (keep_alive)
 		gf_filter_post_process_task(ctx->filter);
@@ -5489,8 +5519,9 @@ static GF_Err httpout_process(GF_Filter *filter)
 	}
 #endif
 
-	//wakeup every 50ms when inactive
-	ctx->next_wake_us = 50000;
+	//fresh set of wake requests for this pass
+	ctx->wake_request_us = -1;
+	ctx->no_reschedule = GF_FALSE;
 
 	e = gf_sk_group_select(ctx->sg, 10, GF_SK_SELECT_BOTH);
 	if ((e==GF_OK) && (ctx->server_sock||ctx->server_sock_h3)) {
@@ -5515,7 +5546,7 @@ static GF_Err httpout_process(GF_Filter *filter)
 				|| (sess->async_pending==1)
 #endif
 			) {
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				gf_filter_post_process_task(filter);
 				continue;
 			}
@@ -5553,11 +5584,11 @@ static GF_Err httpout_process(GF_Filter *filter)
 			}
 		}
 	} else if ((e==GF_IP_NETWORK_EMPTY) && gf_list_count(ctx->active_sessions)) {
-		ctx->next_wake_us = 1;
+		httpout_ask_wake(ctx, 1);
 	}
 #ifdef GPAC_HAS_QUIC
 	if (gf_dm_quic_verify(ctx->quic_sock)==GF_OK)
-		ctx->next_wake_us = 1;
+		httpout_ask_wake(ctx, 1);
 #endif
 
 	httpout_process_inputs(ctx);
@@ -5596,20 +5627,23 @@ static GF_Err httpout_process(GF_Filter *filter)
 		e=GF_OK;
 	}
 
-	//reschedule was canceled but we still have active sessions, reschedule for our default timeout
-	if (!ctx->hmode && !ctx->next_wake_us && gf_list_count(ctx->active_sessions)) {
-		ctx->next_wake_us = 50000;
-	}
+	//nothing asked for a timer this pass: poll, fast while a client is bursting
+	//and slow when idle. A burst would otherwise wait a full idle interval per
+	//request, since the keep-alive re-post runs before the next request arrives.
+	//The idle session timeout scan still needs a periodic wake, so this applies
+	//even with no request pending.
+	if ((ctx->wake_request_us < 0) && !ctx->no_reschedule)
+		ctx->wake_request_us = httpout_has_recent_activity(ctx, 250000) ? 1000 : 50000;
 
 #ifdef GPAC_HAS_QUIC
 	{
 		s32 quic_wake = gf_dm_quic_next_wake(ctx->quic_sock);
-		if (quic_wake > 0 && (ctx->next_wake_us <= 0 || quic_wake < ctx->next_wake_us))
-			ctx->next_wake_us = quic_wake;
+		if (quic_wake > 0 && (ctx->wake_request_us <= 0 || quic_wake < ctx->wake_request_us))
+			ctx->wake_request_us = quic_wake;
 	}
 #endif
-	if (ctx->next_wake_us>0) {
-		gf_filter_ask_rt_reschedule(filter, (u32) ctx->next_wake_us);
+	if (ctx->wake_request_us>0) {
+		gf_filter_ask_rt_reschedule(filter, (u32) ctx->wake_request_us);
 	}
 
 	return e;

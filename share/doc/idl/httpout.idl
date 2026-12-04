@@ -86,7 +86,7 @@ attribute DOMString body
 \param total total amount of bytes in request
 \return a delay for next send in milliseconds
 */
-attribute signed long throttle(unsigned long long done, unsigned long long total);
+attribute unsigned long throttle(unsigned long long done, unsigned long long total);
 
 /*! callback function used to get data (GET requests). It is set to null by default
 \param buffer array buffer to fill (shared array, do NOT keep)
