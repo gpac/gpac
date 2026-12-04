@@ -17037,7 +17037,7 @@ static Bool gf_ac4_channel_mode_contains_Lfe(u32 ch_mode)
 
 static Bool gf_ac4_further_loudness_info(GF_BitStream *bs, u8 sus_ver, u8 b_presentation_ldn)
 {
-	u32 loudness_version, prgmbndy_bit, e_bits_size, i;
+	u32 loudness_version, prgmbndy_bit, e_bits_size;
 
 	if (b_presentation_ldn || sus_ver == 0) {
 		loudness_version = gf_bs_read_int_log(bs, 2, "loudness_version");
@@ -17098,18 +17098,28 @@ static Bool gf_ac4_further_loudness_info(GF_BitStream *bs, u8 sus_ver, u8 b_pres
 	if (gf_bs_read_int_log(bs, 1, "b_max_loudmntry")) {
 		gf_bs_read_int_log(bs, 11, "max_loudmntry");
 	}
+
+#define SKIP_EXT {\
+			while (!gf_bs_is_align(bs)) {\
+				gf_bs_read_int_log(bs, 1, "extension_bit");\
+				e_bits_size--;\
+			}\
+			u32 remain = (e_bits_size % 8);\
+			gf_bs_skip_bytes(bs, e_bits_size - remain);\
+			gf_bs_read_int(bs, remain);\
+		}
+
 	if (sus_ver >= 1) {
 		if (gf_bs_read_int_log(bs, 1, "b_rtllcomp")) {
 			gf_bs_read_int_log(bs, 8, "rtll_comp");
 		}
+
 		if (gf_bs_read_int_log(bs, 1, "b_extension")) {
 			e_bits_size = gf_bs_read_int_log(bs, 5, "e_bits_size");
 			if (e_bits_size == 31) {
 				e_bits_size += gf_ac4_variable_bits(bs, 4);
 			}
-			for (i = 0; i < e_bits_size; i++) {
-				gf_bs_read_int_log(bs, 1, "extension_bit");
-			}
+			SKIP_EXT
 		}
 	} else {
 		if (gf_bs_read_int_log(bs, 1, "b_extension")) {
@@ -17119,16 +17129,18 @@ static Bool gf_ac4_further_loudness_info(GF_BitStream *bs, u8 sus_ver, u8 b_pres
 			}
 			if (gf_bs_read_int_log(bs, 1, "b_rtllcomp")) {
 				gf_bs_read_int_log(bs, 8, "rtll_comp");
-				for (i = 0; i < e_bits_size - 9; i++) {
-					gf_bs_read_int_log(bs, 1, "extension_bit");
-				}
+				if (e_bits_size<9) return GF_FALSE;
+				e_bits_size-=9;
+				SKIP_EXT
 			} else {
-				for (i = 0; i < e_bits_size - 1; i++) {
-					gf_bs_read_int_log(bs, 1, "extension_bit");
-				}
+				if (e_bits_size<1) return GF_FALSE;
+				e_bits_size-=1;
+				SKIP_EXT
 			}
 		}
 	}
+	if (gf_bs_is_overflow(bs))
+		return GF_FALSE;
 	return GF_TRUE;
 }
 
