@@ -244,7 +244,7 @@ static void TraverseILS2D(GF_Node *node, void *rs, Bool is_destroy)
 		return;
 	}
 
-	if (!ils2D->coord) return;
+	if (!ils2D->coord || (gf_node_get_tag(ils2D->coord) != TAG_MPEG4_Coordinate2D)) return;
 
 	ils2d_check_changes(node, stack, tr_state);
 
