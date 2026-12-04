@@ -441,10 +441,10 @@ GF_Node *gf_vrml_node_clone(GF_SceneGraph *inScene, GF_Node *orig, GF_Node *clon
 
 	/*copy each field*/
 	for (i=0; i<count; i++) {
-		gf_node_get_field(orig, i, &field_orig);
+		if (gf_node_get_field(orig, i, &field_orig) != GF_OK || !field_orig.far_ptr) continue;
 
 		/*get target ptr*/
-		gf_node_get_field(node, i, &field);
+		if (gf_node_get_field(node, i, &field) != GF_OK || !field.far_ptr) continue;
 
 		gf_assert(field.eventType==field_orig.eventType);
 		gf_assert(field.fieldType==field_orig.fieldType);
