@@ -40,6 +40,15 @@ static GF_Err rtpin_rtsp_process_response(GF_RTPInRTSP *sess, GF_RTSPCommand *co
 	return GF_OK;
 }
 
+void rtpin_rtsp_com_clear_static(GF_RTSPCommand *com)
+{
+	if (!com) return;
+	com->User_Agent = NULL;
+	com->Accept_Language = NULL;
+	com->Authorization = NULL;
+	com->Session = NULL;
+}
+
 void rtpin_rtsp_process_commands(GF_RTPInRTSP *sess)
 {
 	GF_RTSPCommand *com;
@@ -61,16 +70,16 @@ void rtpin_rtsp_process_commands(GF_RTPInRTSP *sess)
 		e = gf_rtsp_get_response(sess->session, sess->rtsp_rsp);
 		if ((e!= GF_IP_NETWORK_EMPTY) && (e!= GF_IP_CONNECTION_CLOSED)) {
 			e = rtpin_rtsp_process_response(sess, com, e);
+
+			gf_list_rem(sess->rtsp_commands, 0);
+			rtpin_rtsp_com_clear_static(com);
+			gf_rtsp_command_del(com);
+
 			/*this is a service connect error -> plugin may be discarded */
 			if (e!=GF_OK) {
-				gf_list_rem(sess->rtsp_commands, 0);
-				gf_rtsp_command_del(com);
 				gf_filter_setup_failure(sess->rtpin->filter, e);
 				return;
 			}
-
-			gf_list_rem(sess->rtsp_commands, 0);
-			gf_rtsp_command_del(com);
 			sess->flags &= ~RTSP_WAIT_REPLY;
 			sess->command_time = 0;
 		} else {
@@ -80,7 +89,8 @@ void rtpin_rtsp_process_commands(GF_RTPInRTSP *sess)
 			/*evaluate timeout*/
 			time = gf_sys_clock() - sess->command_time;
 
-			if (!strcmp(com->method, GF_RTSP_DESCRIBE) && (time_out < 10000) ) time_out = 10000;
+			if (!strcmp(com->method, GF_RTSP_DESCRIBE) && (time_out < 10000) && !gf_opts_get_key("core", "req-timeout"))
+				time_out = 10000;
 			/*don't waste time waiting for teardown ACK, half a sec is enough. If server is not replying
 			in time it is likely to never reply (happens with RTP over RTSP) -> kill session
 			and create new one*/
@@ -96,6 +106,7 @@ void rtpin_rtsp_process_commands(GF_RTPInRTSP *sess)
 
 				rtpin_rtsp_process_response(sess, com, GF_IP_NETWORK_FAILURE);
 				gf_list_rem(sess->rtsp_commands, 0);
+				rtpin_rtsp_com_clear_static(com);
 				gf_rtsp_command_del(com);
 				sess->flags &= ~RTSP_WAIT_REPLY;
 				sess->command_time = 0;
@@ -129,6 +140,7 @@ void rtpin_rtsp_process_commands(GF_RTPInRTSP *sess)
 		GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSPIn] Cannot send %s: %s\n", com->method, gf_error_to_string(GF_IP_NETWORK_FAILURE) ));
 		gf_list_rem(sess->rtsp_commands, 0);
 		if (!stricmp(com->method, GF_RTSP_PLAY) && com->user_data) gf_free(com->user_data);
+		rtpin_rtsp_com_clear_static(com);
 		gf_rtsp_command_del(com);
 		sess->flags &= ~RTSP_WAIT_REPLY;
 		sess->command_time = 0;
@@ -184,12 +196,8 @@ void rtpin_rtsp_process_commands(GF_RTPInRTSP *sess)
 	}
 
 exit:
-	/*reset static strings*/
-	com->User_Agent = NULL;
-	com->Accept_Language = NULL;
-	com->Session = NULL;
-	com->Authorization = NULL;
 
+	rtpin_rtsp_com_clear_static(com);
 	/*remove command*/
 	if (e) {
 		gf_list_rem(sess->rtsp_commands, 0);
@@ -380,11 +388,7 @@ static void rtpin_rtsp_reset(GF_RTPInRTSP *sess, GF_Err e)
 	while (gf_list_count(sess->rtsp_commands)) {
 		GF_RTSPCommand *com = (GF_RTSPCommand *)gf_list_get(sess->rtsp_commands, 0);
 		gf_list_rem(sess->rtsp_commands, 0);
-
-		/*reset static strings*/
-		com->User_Agent = NULL;
-		com->Accept_Language = NULL;
-		com->Session = NULL;
+		rtpin_rtsp_com_clear_static(com);
 
 		gf_rtsp_command_del(com);
 		//first = 0;

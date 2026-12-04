@@ -435,7 +435,7 @@ static void rtpin_rtsp_flush(GF_RTPInRTSP *session, Bool reset_only)
 
 		if (reset_only) {
 			GF_RTSPCommand *com = gf_list_pop_back(session->rtsp_commands);
-			com->Session = NULL;
+			rtpin_rtsp_com_clear_static(com);
 			gf_rtsp_command_del(com);
 			session->flags &= ~RTSP_WAIT_REPLY;
 		} else {
