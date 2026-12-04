@@ -825,7 +825,8 @@ static GF_Err rtspout_process_rtp(GF_Filter *filter, GF_RTSPOutCtx *ctx, GF_RTSP
 	if (sess->rtsp && sess->interleave) {
 		e = gf_rtsp_check_connection(sess->rtsp);
 		if (e==GF_IP_NETWORK_EMPTY) {
-			ctx->next_wake_us = 100;
+			if (ctx->next_wake_us && (ctx->next_wake_us > 100))
+				ctx->next_wake_us = 100;
 			return GF_OK;
 		} else if (e) {
 			return e;
