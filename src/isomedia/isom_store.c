@@ -1170,18 +1170,20 @@ static GF_Err UpdateOffsets(GF_ISOFile *movie, GF_List *writers, Bool use_pad, B
 		finalSize += movie->padding;
 
 	//new size changed, we moved to 64 bit offsets
-	if (firstSize < finalSize) {
+	//shifting by the growth can push more tracks past 0xFFFFFFFF, and their move to co64 grows the moov again:
+	//repeat until the size is stable. Every growth (co64, 64-bit iloc offsets, 64-bit moov size) is one-way, so this ends.
+	while (firstSize < finalSize) {
 		u64 finalOffset = finalSize;
 		if (offset_mdat)
 			finalOffset += 8 + (movie->mdat->dataSize > 0xFFFFFFFF ? 8 : 0);
 
 		if (use_cmov) finalOffset += CMOV_DEFAULT_PAD+8;
 
-		//OK, now we're sure about the final size.
 		//we don't need to re-emulate, as the only thing that changed is the offset
 		//so just shift the offset
 		e = ShiftOffset(movie, writers, finalOffset - offset);
 		if (e) return e;
+		offset = finalOffset;
 
 		//get real sample offsets for meta items
 		if (movie->meta) {
@@ -1189,9 +1191,11 @@ static GF_Err UpdateOffsets(GF_ISOFile *movie, GF_List *writers, Bool use_pad, B
 		}
 
 		firstSize = finalSize;
-		if (use_cmov) {
-			finalSize = GetMoovAndMetaSize(movie, writers);
-		}
+		finalSize = GetMoovAndMetaSize(movie, writers);
+		//a compressed moov's size also varies with its content: keep the single shift and let pad_cmov absorb the rest
+		if (use_cmov) break;
+		if (use_pad)
+			finalSize += movie->padding;
 	}
 	//new size different from first size, happens when compressing the moov
 	if (firstSize != finalSize) {
