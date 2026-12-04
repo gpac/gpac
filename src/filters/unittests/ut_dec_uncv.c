@@ -98,3 +98,25 @@ unittest(uncvdec_reconstructed_rgb)
 	uncv_reset(&ctx);
 #endif
 }
+
+unittest(uncvdec_cmpd_bounds)
+{
+#ifndef GPAC_DISABLE_UNCVDEC
+        UNCVDecCtx ctx = {0};
+        u8 oversized_count[] = {
+                0, 0, 0, 12, 'c', 'm', 'p', 'd',
+                0x80, 0, 0, 0
+        };
+        u8 truncated_box[] = {
+                0, 0, 0, 20, 'c', 'm', 'p', 'd', 0, 0, 0, 1
+        };
+
+        assert_equal(uncv_config(&ctx, oversized_count,
+                                 sizeof(oversized_count)),
+                     GF_NON_COMPLIANT_BITSTREAM, "%d");
+        assert_equal(uncv_config(&ctx, truncated_box,
+                                 sizeof(truncated_box)),
+                     GF_NON_COMPLIANT_BITSTREAM, "%d");
+        uncv_reset(&ctx);
+#endif
+}
