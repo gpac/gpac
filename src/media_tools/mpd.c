@@ -4966,7 +4966,7 @@ GF_Err gf_mpd_write_m3u8_master_playlist(GF_MPD const * const mpd, FILE *out, co
 	u32 var_idx;
 	GF_Err e;
 	GF_MPD_AdaptationSet *as;
-	GF_MPD_Representation *rep;
+	GF_MPD_Representation *rep=NULL;
 	Bool use_range = GF_FALSE;
 	Bool use_intra_only = GF_FALSE;
 	Bool use_init = GF_FALSE;
