@@ -1351,8 +1351,8 @@ u32 gf_node_get_id(GF_Node*p)
 {
 	NodeIDedItem *reg_node;
 	GF_SceneGraph *sg;
-	gf_assert(p);
-	if (!(p->sgprivate->flags & GF_NODE_IS_DEF)) return 0;
+	if (!p || !(p->sgprivate->flags & GF_NODE_IS_DEF))
+    return 0;
 	sg = p->sgprivate->scenegraph;
 #ifndef GPAC_DISABLE_VRML
 	/*if this is a proto, look in parent graph*/
