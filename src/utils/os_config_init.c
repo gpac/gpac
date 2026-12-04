@@ -1505,6 +1505,8 @@ GF_GPACArg GPAC_Args[] = {
  GF_DEF_ARG("for-test", NULL, "disable all creation/modification dates and GPAC versions in files", NULL, NULL, GF_ARG_BOOL, GF_ARG_HINT_EXPERT|GF_ARG_SUBSYS_CORE),
  GF_DEF_ARG("old-arch", NULL, "enable compatibility with pre-filters versions of GPAC", NULL, NULL, GF_ARG_BOOL, GF_ARG_HINT_EXPERT|GF_ARG_SUBSYS_CORE),
  GF_DEF_ARG("ntp-shift", NULL, "shift NTP clock by given amount in milliseconds", NULL, NULL, GF_ARG_INT, GF_ARG_HINT_EXPERT|GF_ARG_SUBSYS_CORE),
+ GF_DEF_ARG("clock-speed", NULL, "scale the GPAC clock (time since startup and sleeps) using given fraction, 1 being real time", "1", NULL, GF_ARG_CUSTOM, GF_ARG_HINT_EXPERT|GF_ARG_SUBSYS_CORE),
+ GF_DEF_ARG("scale-wallclock", NULL, "scale the NTP and UTC clocks by -clock-speed", NULL, NULL, GF_ARG_BOOL, GF_ARG_HINT_EXPERT|GF_ARG_SUBSYS_CORE),
  GF_DEF_ARG("devclass", NULL, "set device class\n"
  "- ios: iOS-based mobile device\n"
  "- android: Android-based mobile device\n"
