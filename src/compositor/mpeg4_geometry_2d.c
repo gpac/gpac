@@ -705,7 +705,7 @@ static void PointSet2D_Draw(GF_Node *node, GF_TraverseState *tr_state)
 
 	/*never outline PS2D*/
 	ctx->flags |= CTX_PATH_STROKE;
-	if (!color || color->color.count<coord->point.count) {
+	if (!color || (gf_node_get_tag((GF_Node *) color) != TAG_MPEG4_Color) || !color->color.vals || (color->color.count<coord->point.count)) {
 		/*no texturing*/
 		visual_2d_draw_path(tr_state->visual, ctx->drawable->path, ctx, NULL, NULL, tr_state);
 		return;
