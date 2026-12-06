@@ -3465,7 +3465,6 @@ static u32 gpac_unit_tests(GF_MemTrackerType mem_track)
 	gf_prompt_get_char();
 	gf_read_line_input(utf8_buf, 7, 1);
 
-	gf_net_set_ntp_shift(-1000);
 	gf_net_get_ntp_diff_ms(gf_net_get_ntp_ts() );
 	gf_net_get_timezone();
 	gf_net_get_utc_ts(70, 1, 0, 0, 0, 0);

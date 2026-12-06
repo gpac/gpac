@@ -434,7 +434,7 @@ u32 gf_rand()
 #endif
 
 static s64 ntp_shift_sec = 0;
-static s32 ntp_shift_ms = 0;
+static u32 ntp_shift_us = 0;
 
 /*Raw epoch time in microseconds, as reported by the platform wall clock*/
 static u64 gf_wall_clock_raw_us(void)
@@ -460,30 +460,26 @@ static u64 gf_wall_clock_us(void)
 	return wall_anchor_us + gf_clock_scale_us(elapsed);
 }
 
-GF_EXPORT
-void gf_net_set_ntp_shift(s64 shift_ms)
+static void gf_net_set_ntp_shift(s64 shift_us)
 {
-	s64 s = shift_ms / 1000;
-	s32 r = (s32) (shift_ms % 1000);
+	s64 s = shift_us / 1000000;
+	s32 r = (s32) (shift_us % 1000000);
 	if (r < 0) {
-		r += 1000;
+		r += 1000000;
 		s -= 1;
 	}
 	ntp_shift_sec = s;
-	ntp_shift_ms = r;
+	ntp_shift_us = (u32) r;
 }
 
 GF_EXPORT
 void gf_utc_time_since_1970(u32 *sec, u32 *msec)
 {
-	u64 now_us = gf_wall_clock_us();
-	*sec = (u32) (now_us / 1000000) + (u32) ntp_shift_sec;
-	*msec = (u32) ((now_us % 1000000) / 1000) + (u32) ntp_shift_ms;
-	//clock and shift remainders are both in [0, 999], so a single carry is enough
-	if (*msec >= 1000) {
-		*msec -= 1000;
-		*sec += 1;
-	}
+	//add the sub-second part of the shift to the clock first, so that it
+	//carries over to the seconds side of the result
+	u64 shifted = gf_wall_clock_us() + ntp_shift_us;
+	*sec = (u32) (shifted / 1000000) + (u32) ntp_shift_sec;
+	*msec = (u32) ((shifted % 1000000) / 1000);
 }
 
 GF_EXPORT
@@ -1142,8 +1138,12 @@ GF_Err gf_sys_set_args(s32 argc, const char **argv)
 			}
 #endif
 			else if (!stricmp(arg, "-ntp-shift")) {
-				s64 shift = arg_val ? (s64) atoll(arg_val) : 0;
-				gf_net_set_ntp_shift(shift);
+				GF_Fraction shift;
+				if (!arg_val || !gf_parse_frac(arg_val, &shift) || !shift.den) {
+					GF_LOG(GF_LOG_WARNING, GF_LOG_APP, ("[core] Invalid value for argument -ntp-shift, ignoring\n"));
+				} else {
+					gf_net_set_ntp_shift(((s64) shift.num * 1000000) / shift.den);
+				}
 				if (!use_sep) i += 1;
 			} else if (!stricmp(arg, "-clock-speed")) {
 				GF_Fraction speed;
@@ -2762,10 +2762,9 @@ void gf_net_get_ntp(u32 *sec, u32 *frac)
 	u32 now_sec = (u32) (now_us / 1000000);
 	u32 now_usec = (u32) (now_us % 1000000);
 
-	frac_part = now_usec * 0xFFFFFFFFULL;
-	frac_part /= 1000000;
 	//add the sub-second part of the shift, carrying over to the seconds side
-	frac_part += ((u64) ntp_shift_ms * 0xFFFFFFFFULL) / 1000000;
+	frac_part = (now_usec + ntp_shift_us) * 0xFFFFFFFFULL;
+	frac_part /= 1000000;
 	if (frac_part > 0xFFFFFFFFULL) {
 		frac_part -= 0xFFFFFFFFULL;
 		shift_sec += 1;
