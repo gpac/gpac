@@ -185,6 +185,15 @@ static Bool parse_time(const char *str, u64 *val)
 	return GF_TRUE;
 }
 
+//compatibility with options that were previously booleans
+static s32 props_parse_bool_int(const char *value)
+{
+	if (!value) return -1;
+	if (!strcmp(value, "false") || !strcmp(value, "no") || !strcmp(value, "0")) return 0;
+	if (!strcmp(value, "true") || !strcmp(value, "yes") || !strcmp(value, "1")) return 1;
+	return -1;
+}
+
 GF_EXPORT
 GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *value, const char *enum_values, char list_sep_char)
 {
@@ -192,10 +201,13 @@ GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *va
 	u64 tval;
 	char *unit_sep=NULL;
 	s32 unit = 0;
+	s32 bool_val = -1;
 	memset(&p, 0, sizeof(GF_PropertyValue));
 	p.value.data.size=0;
 	p.type=type;
 	if (!name) name="";
+	if ((type==GF_PROP_UINT) || (type==GF_PROP_SINT) || (type==GF_PROP_LUINT) || (type==GF_PROP_LSINT))
+		bool_val = props_parse_bool_int(value);
 
 	unit_sep = NULL;
 	if (value) {
@@ -232,7 +244,8 @@ GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *va
 		}
 		break;
 	case GF_PROP_SINT:
-		if (value && !strcmp(value, "+I")) p.value.sint = GF_INT_MAX;
+		if (bool_val>=0) p.value.sint = bool_val;
+		else if (value && !strcmp(value, "+I")) p.value.sint = GF_INT_MAX;
 		else if (value && !strcmp(value, "-I")) p.value.sint = GF_INT_MIN;
 		else if (parse_time(value, &tval)) p.value.sint = (s32) tval;
 		else if (!value || (sscanf(value, "%d", &p.value.sint)!=1)) {
@@ -289,6 +302,9 @@ GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *va
 				//special case for enums with default set to -1
 				if (value && !strcmp(value, "-1")) {
 					p.value.uint = (u32) -1;
+				} else if (bool_val>=0) {
+					//only use boolean aliases if no enum name matched
+					p.value.uint = (u32) bool_val;
 				} else {
 					GF_LOG(GF_LOG_ERROR, GF_LOG_FILTER, ("Wrong argument value %s for unsigned int arg %s enum %s - using 0\n", value, name, enum_values));
 					p.value.uint = 0;
@@ -296,6 +312,8 @@ GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *va
 			} else {
 				p.value.uint = val;
 			}
+		} else if (bool_val>=0) {
+			p.value.uint = (u32) bool_val;
 		} else if (value && !strnicmp(value, "0x", 2)) {
 			if (sscanf(value, "0x%x", &p.value.uint)!=1) {
 				GF_LOG(GF_LOG_ERROR, GF_LOG_FILTER, ("Wrong argument value %s for unsigned int arg %s - using 0\n", value, name));
@@ -327,7 +345,8 @@ GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *va
 		break;
 
 	case GF_PROP_LSINT:
-		if (value && !strcmp(value, "+I")) p.value.longsint = 0x7FFFFFFFFFFFFFFFUL;
+		if (bool_val>=0) p.value.longsint = bool_val;
+		else if (value && !strcmp(value, "+I")) p.value.longsint = 0x7FFFFFFFFFFFFFFFUL;
 		else if (value && !strcmp(value, "-I")) p.value.longsint = 0x8000000000000000UL;
 		else if (parse_time(value, &tval)) p.value.longsint = (s64) tval;
 		else if (!value || (sscanf(value, ""LLD, &p.value.longsint)!=1) ) {
@@ -338,7 +357,8 @@ GF_PropertyValue gf_props_parse_value(u32 type, const char *name, const char *va
 		}
 		break;
 	case GF_PROP_LUINT:
-		if (value && !strcmp(value, "+I")) p.value.longuint = 0xFFFFFFFFFFFFFFFFUL;
+		if (bool_val>=0) p.value.longuint = (u64) bool_val;
+		else if (value && !strcmp(value, "+I")) p.value.longuint = 0xFFFFFFFFFFFFFFFFUL;
 		else if (parse_time(value, &tval)) p.value.longuint = (u64) tval;
 		else if (!value || (sscanf(value, ""LLU, &p.value.longuint)!=1) ) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_FILTER, ("Wrong argument value %s for long unsigned int arg %s - using 0\n", value, name));
