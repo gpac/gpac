@@ -1916,7 +1916,7 @@ typedef struct
 	Bool system;
 	/*!File size in bytes*/
 	u64 size;
-	/*!File last modif time in UTC seconds*/
+	/*!File last modif time in UTC microseconds since epoch*/
 	u64 last_modified;
 } GF_FileEnumInfo;
 
