@@ -16422,7 +16422,7 @@ static Bool gf_ac4_is_lf_substream(GF_AC4SubStream *substream)
 static s32 gf_ac4_assign_presentation_channel(GF_AC4PresentationV1 *p)
 {
 	s32 pres_ch_mode = -1;
-    u8 b_obj_or_ajoc = 0, b_has_dyn = 0, b_has_isf = 0;
+    u8 b_obj_or_ajoc = 0/*, b_has_dyn = 0, b_has_isf = 0*/;
 	u32 i, j, merged_mask = 0;
 	GF_AC4SubStreamGroupV1 *group;
 	GF_AC4SubStream *substream;
