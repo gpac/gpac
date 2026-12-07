@@ -141,9 +141,9 @@ static u32 gf_isom_probe_type(u32 type)
 	case GF_ISOM_BOX_TYPE_UDTA:
 	case GF_ISOM_BOX_TYPE_META:
 	case GF_ISOM_BOX_TYPE_VOID:
-	case GF_ISOM_BOX_TYPE_JP:
 	case GF_QT_BOX_TYPE_WIDE:
 		return 1;
+//	case GF_ISOM_BOX_TYPE_JP: we no longer accept JP2 as possible isobmf, it is not
 	default:
 		return 0;
 	}

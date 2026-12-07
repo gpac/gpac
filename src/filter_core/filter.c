@@ -4873,6 +4873,9 @@ GF_Err gf_filter_pid_raw_new(GF_Filter *filter, const char *url, const char *loc
 				if (a_mime && (score > max_score)) {
 					probe_mime = a_mime;
 					max_score = score;
+					//if we have a supported score, use score and mime and stop scanning.
+					if (score == GF_FPROBE_SUPPORTED)
+						break;
 				}
 			}
 		}
