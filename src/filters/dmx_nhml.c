@@ -1663,6 +1663,11 @@ static GF_Err nhmldmx_send_sample(GF_Filter *filter, GF_NHMLDmxCtx *ctx)
 			GF_LOG(GF_LOG_WARNING, GF_LOG_PARSER, ("[NHMLDmx] No media file associated with sample %d!\n", ctx->sample_num));
 		}
 
+		if (ctx->is_dims && (ctx->samp_buffer_size < 3)) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_PARSER, ("[NHMLDmx] DIMS import failure: sample %d data is too short - minimum size allowed: 3 bytes\n", ctx->sample_num));
+			return GF_NON_COMPLIANT_BITSTREAM;
+		}
+
 		//override DIMS flags
 		if (ctx->is_dims) {
 			if (strstr(ctx->samp_buffer + 3, "svg ")) dims_flags |= GF_DIMS_UNIT_S;
