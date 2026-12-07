@@ -2175,7 +2175,8 @@ static void httpout_sess_io(void *usr_cbk, GF_NETIO_Parameter *parameter)
 	}
 
 	//parse byte range except if associated input in single mode where byte ranges are ignored
-	if ((!sess->in_source || !sess->ctx->single_mode) && !httpout_sess_parse_range(sess, (char *) range, &response_body)) {
+	//or if not modified: a 304 reply has no body, so the range does not apply
+	if (!not_modified && (!sess->in_source || !sess->ctx->single_mode) && !httpout_sess_parse_range(sess, (char *) range, &response_body)) {
 		goto exit;
 	}
 
