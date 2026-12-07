@@ -4252,6 +4252,17 @@ GF_Err gf_isom_add_user_data_boxes(GF_ISOFile *movie, u32 trackNumber, u8 *data,
 		GF_Box *a;
 		e = gf_isom_box_parse(&a, bs);
 		if (e) break;
+		//whatch out for mdat (we we add a full isobmff), we must load the data ...
+		if ((a->type == GF_ISOM_BOX_TYPE_MDAT) && !((GF_MediaDataBox *)a)->data && ((GF_MediaDataBox *)a)->dataSize) {
+			GF_MediaDataBox *mdat = (GF_MediaDataBox *) a;
+			mdat->data = (u8*)gf_malloc(sizeof(u8) * (size_t) mdat->dataSize);
+			if (!mdat->data) {
+				gf_isom_box_del(a);
+				e = GF_OUT_OF_MEM;
+				break;
+			}
+			memcpy(mdat->data, data + (u32) mdat->bsOffset, (size_t) mdat->dataSize);
+		}
 		e = udta_on_child_box_ex((GF_Box *)udta, a, GF_FALSE, GF_FALSE);
 		if (e) break;
 	}
