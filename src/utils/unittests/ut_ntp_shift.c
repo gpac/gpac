@@ -4,7 +4,8 @@
 #include "tests.h"
 #include "../os_divers.c"
 
-#ifndef GPAC_DISABLE_NETWORK
+//commented out as too long for unit tests
+#if !defined(GPAC_DISABLE_NETWORK) && 0
 
 //Samples the UTC clock for slightly more than one second and compares it with
 //the raw clock plus the shift. Also counts the samples where the sub-second

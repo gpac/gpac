@@ -4,6 +4,11 @@
 
 #include <gpac/internal/isomedia_dev.h>
 
+static void free_ctts_entries(void *data)
+{
+	gf_free(data);
+}
+
 unittest(stbl_add_cts_insert_with_short_ctts)
 {
 	u32 i;
@@ -31,7 +36,7 @@ unittest(stbl_add_cts_insert_with_short_ctts)
 
 	assert_equal(stbl_AddCTS(&stbl, 3, -1000), GF_OK, "%d");
 	/* entries may have been reallocated: free the final pointer */
-	test_defer(gf_free, ctts.entries);
+	test_defer(free_ctts_entries, ctts.entries);
 	assert_equal(ctts.nb_entries, 103, "%u");
 	assert_greater_equal(ctts.alloc_size, ctts.nb_entries, "%u");
 	assert_equal(ctts.entries[2].decodingOffset, -1000, "%d");
