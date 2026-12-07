@@ -258,6 +258,7 @@ struct __httpout_session {
 	u32 put_in_progress;
 	//for upload only: 0 not an upload, 1 creation, 2: update
 	u32 upload_type;
+	Bool upload_eos_pending;
 	u64 content_length;
 	GF_FilterPid *opid;
 	Bool reconfigure_output;
@@ -460,6 +461,16 @@ static GF_FileIO *httpio_open(GF_FileIO *fileio_ref, const char *url, const char
 	return gfio;
 }
 
+static void httpout_mark_session_done(GF_HTTPOutSession *sess)
+{
+	sess->done = GF_TRUE;
+	sess->async_pending = 0;
+	if (sess->upload_eos_pending) {
+		sess->upload_eos_pending = GF_FALSE;
+		if (sess->opid) gf_filter_pid_set_eos(sess->opid);
+	}
+}
+
 static void httpout_close_session(GF_HTTPOutSession *sess, GF_Err code)
 {
 	Bool last_connection = GF_TRUE;
@@ -490,8 +501,7 @@ static void httpout_close_session(GF_HTTPOutSession *sess, GF_Err code)
 		gf_free(sess->comp_data);
 		sess->comp_data = NULL;
 	}
-	sess->done = 1;
-	sess->async_pending = 0;
+	httpout_mark_session_done(sess);
 	sess->flush_close = 0;
 	if (sess->cbk_close)
 		sess->cbk_close(sess->rt_udta, code);
@@ -519,12 +529,6 @@ static void httpout_close_session(GF_HTTPOutSession *sess, GF_Err code)
 }
 
 static void log_request_done(GF_HTTPOutSession *sess);
-
-static void httpout_mark_session_done(GF_HTTPOutSession *sess)
-{
-	sess->done = GF_TRUE;
-	sess->async_pending = 0;
-}
 
 // return true when a session was touched within window_us
 static Bool httpout_has_recent_activity(GF_HTTPOutCtx *ctx, u64 window_us)
@@ -3328,6 +3332,10 @@ static GF_Err httpout_initialize(GF_Filter *filter)
 			GF_LOG(GF_LOG_ERROR, GF_LOG_HTTP, ("[HTTPOut] failed to start QUIC server on port %u: %s\n", q_port, gf_error_to_string(e) ));
 			return e;
 		}
+#ifdef GPAC_HAS_NGTCP2
+		if (ctx->quit && (ctx->hmode==MODE_SOURCE))
+			gf_dm_quic_server_wait_for_client_close(ctx->quic_sock);
+#endif
 		ctx->server_sock_h3 = gf_dm_quic_get_socket(ctx->quic_sock);
 		ctx->quic_port = q_port;
 		gf_sk_group_register(ctx->sg, ctx->server_sock_h3);
@@ -3843,7 +3851,14 @@ static void httpout_process_session(GF_Filter *filter, GF_HTTPOutCtx *ctx, GF_HT
 
 				gf_filter_pck_send(pck);
 			}
-			gf_filter_pid_set_eos(sess->opid);
+#ifdef GPAC_HAS_NGTCP2
+			//EOS can stop the graph and close the UDP socket before QUIC has delivered the reply.
+			if (ctx->quit && (ctx->hmode==MODE_SOURCE) && (sess->http_type==GF_SESS_TYPE_HTTP3)
+				&& (e==GF_EOS) && !sess->req_end_type)
+				sess->upload_eos_pending = GF_TRUE;
+			else
+#endif
+				gf_filter_pid_set_eos(sess->opid);
 		} else {
 			if (sess->resource) gf_fclose(sess->resource);
 			sess->resource = NULL;
