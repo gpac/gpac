@@ -6321,8 +6321,8 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 
 		pck = gf_filter_pid_get_packet(tkw->ipid);
 		if (!pck) {
-			//eos (whether real or flush event), continue setup
-			if (gf_filter_pid_is_eos(tkw->ipid)) {
+			//do not setup the movie on a flush EOS - doing so could risk setting up a movie fragments with wrong defaults
+			if (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) {
 				if (tkw->dgl_copy) {
 					gf_filter_pck_discard(tkw->dgl_copy);
 					tkw->dgl_copy = NULL;
