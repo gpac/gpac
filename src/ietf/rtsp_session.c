@@ -455,6 +455,11 @@ GF_Err init_ssl_sess(GF_RTSPSession *sess, void** ssl_, void* ssl_ctx_, GF_Socke
         *ssl = SSL_new(ssl_ctx);
         SSL_set_fd(*ssl, gf_sk_get_handle(connection));
         SSL_ctrl(*ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, (void*) server);
+        if (!gf_ssl_set_peer_name(*ssl, server)) {
+            SSL_free(*ssl);
+            *ssl = NULL;
+            return GF_OUT_OF_MEM;
+        }
         SSL_set_connect_state(*ssl);
         SSL_set_mode(*ssl, SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER|SSL_MODE_ENABLE_PARTIAL_WRITE);
         SSL_set_alpn_protos(*ssl, NULL, 0);
@@ -510,6 +515,10 @@ GF_Err init_ssl_sess(GF_RTSPSession *sess, void** ssl_, void* ssl_ctx_, GF_Socke
         GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[SSL] connected\n"));
     }
 
+    //for both the RTSP connection and the POST connection of RTSP over HTTP tunnels
+    if (!gf_ssl_check_cert(*ssl, server))
+        return GF_AUTHENTICATION_FAILURE;
+
 #endif //HAS_SSL
 
     return GF_OK;
@@ -563,12 +572,6 @@ GF_Err gf_rtsp_check_connection(GF_RTSPSession *sess)
         e = init_ssl_sess(sess, (void**)(&(sess->ssl_c->ssl)), (void*)sess->ssl_c->ssl_ctx, sess->connection, sess->Server);
         if (e)
             return e;
-
-
-		Bool success = gf_ssl_check_cert(sess->ssl_c->ssl, sess->Server);
-		if (!success) {
-			return GF_AUTHENTICATION_FAILURE;
-		}
 	}
 #endif
 

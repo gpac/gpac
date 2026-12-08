@@ -832,13 +832,61 @@ void gf_ssl_free_ctx(gf_ssl_ctx_t ssl_ctx) {
     }
 }
 
+//name the server certificate must match: IPv6 address without the URL brackets, host name without a trailing dot
+static const char *ssl_peer_name(const char *server_name, char *buf, u32 buf_size)
+{
+	u32 start = 0, len = server_name ? (u32) strlen(server_name) : 0;
+	if ((len>2) && (server_name[0]=='[') && (server_name[len-1]==']')) {
+		start = 1;
+		len -= 2;
+	} else if ((len>1) && (server_name[len-1]=='.')) {
+		len -= 1;
+	} else {
+		return server_name;
+	}
+	if (len >= buf_size) return server_name;
+	memcpy(buf, server_name+start, len);
+	buf[len] = 0;
+	return buf;
+}
+
+#ifndef GPAC_HAS_GNUTLS //openssl
+/*sets the identity the server certificate must match, before the handshake (RFC 6125):
+an IP address literal is matched against the certificate IP addresses, any other name against its DNS names.
+A mismatch is then reported by SSL_get_verify_result in gf_ssl_check_cert.
+Without a name nothing is set (picoquic verifies the server itself) and gf_ssl_check_cert fails.
+Returns GF_FALSE if the name could not be set*/
+Bool gf_ssl_set_peer_name(void *ssl, const char *server_name)
+{
+	char buf[256];
+	const char *name = ssl_peer_name(server_name, buf, sizeof(buf));
+	if (!ssl || !name || !name[0]) return GF_TRUE;
+
+	X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
+	X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+	//returns 0 if name is not an IP address literal
+	if (X509_VERIFY_PARAM_set1_ip_asc(param, name)) return GF_TRUE;
+	return X509_VERIFY_PARAM_set1_host(param, name, 0) ? GF_TRUE : GF_FALSE;
+}
+#endif
+
 Bool gf_ssl_check_cert(void *ssl, const char *server_name)
 {
+	char buf[256];
+	//without a name the server identity cannot be checked, and the check fails
+	if (!server_name) server_name = "";
+	const char *name = ssl_peer_name(server_name, buf, sizeof(buf));
 #ifndef GPAC_HAS_GNUTLS //openssl
+	//covers the name set by gf_ssl_set_peer_name
 	long vresult = SSL_get_verify_result(ssl);
+	//X509_V_OK is also returned when the server sent no certificate (or for a resumed session, not used here)
+	if ((vresult == X509_V_OK) && !SSL_get_peer_cert_chain(ssl)) vresult = X509_V_ERR_UNSPECIFIED;
+	if ((vresult == X509_V_OK) && !name[0]) vresult = X509_V_ERR_HOSTNAME_MISMATCH;
 #else
 	u32 vresult;
-	if (gnutls_certificate_verify_peers2(ssl, &vresult) < 0) vresult = GNUTLS_CERT_INVALID;
+	//checks the chain and that the certificate was issued for name (DNS name or IP address)
+	if (!name[0]) vresult = GNUTLS_CERT_INVALID | GNUTLS_CERT_UNEXPECTED_OWNER;
+	else if (gnutls_certificate_verify_peers3(ssl, name, &vresult) < 0) vresult = GNUTLS_CERT_INVALID;
 #endif
 
 	Bool success = (vresult == 0);
@@ -851,7 +899,7 @@ Bool gf_ssl_check_cert(void *ssl, const char *server_name)
 		}
 
 #ifndef GPAC_HAS_GNUTLS //openssl
-		GF_LOG(level, GF_LOG_HTTP, ("[SSL] Certificate verification failed for domain %s: %s. %s\n", server_name, ERR_error_string(vresult, NULL), (level == GF_LOG_ERROR ? "Use -broken-cert to bypass." : "")));
+		GF_LOG(level, GF_LOG_HTTP, ("[SSL] Certificate verification failed for domain %s: %s. %s\n", server_name, X509_verify_cert_error_string(vresult), (level == GF_LOG_ERROR ? "Use -broken-cert to bypass." : "")));
 #else
 		gnutls_datum_t out;
 		gnutls_certificate_verification_status_print(vresult, GNUTLS_CRT_X509, &out, 0);
@@ -1054,6 +1102,9 @@ SSLConnectStatus gf_ssl_try_connect(GF_DownloadSession *sess, const char *proxy)
 	int ret;
 	Bool success;
 	Bool use_quic = (sess->flags & GF_NETIO_SESSION_USE_QUIC) ? GF_TRUE : GF_FALSE;
+#ifdef GPAC_HAS_HTTP2
+	Bool use_h2 = GF_FALSE;
+#endif
 
 	if (!sess->ssl) {
 
@@ -1063,6 +1114,15 @@ SSLConnectStatus gf_ssl_try_connect(GF_DownloadSession *sess, const char *proxy)
 
 		SSL_set_fd(sess->ssl, gf_sk_get_handle(sess->sock));
 		SSL_ctrl(sess->ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, (void*) proxy);
+		if (!gf_ssl_set_peer_name(sess->ssl, proxy)) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_HTTP, ("[SSL] Failed to set the expected server name %s\n", proxy));
+			SSL_free(sess->ssl);
+			sess->ssl = NULL;
+			sess->status = GF_NETIO_STATE_ERROR;
+			SET_LAST_ERR(GF_OUT_OF_MEM)
+			gf_dm_sess_notify_state(sess, sess->status, sess->last_error);
+			return SSL_CONNECT_ERROR;
+		}
 		SSL_set_connect_state(sess->ssl);
 
 		if (sess->flags & GF_NETIO_SESSION_NO_BLOCK)
@@ -1193,6 +1253,13 @@ SSLConnectStatus gf_ssl_try_connect(GF_DownloadSession *sess, const char *proxy)
 			GF_LOG(GF_LOG_ERROR, GF_LOG_HTTP, ("[SSL] Cannot connect, error %d\n", ret));
 			SET_LAST_ERR(GF_REMOTE_SERVICE_ERROR)
 		}
+		//fatal error, as for GnuTLS: no server certificate to check, drop the failed TLS session
+		SSL_free(sess->ssl);
+		sess->ssl = NULL;
+		gf_dm_disconnect(sess, HTTP_RESET_CONN);
+		sess->status = GF_NETIO_STATE_ERROR;
+		gf_dm_sess_notify_state(sess, sess->status, sess->last_error);
+		return SSL_CONNECT_ERROR;
 	} else {
 		GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[SSL] connected\n"));
 
@@ -1212,7 +1279,7 @@ SSLConnectStatus gf_ssl_try_connect(GF_DownloadSession *sess, const char *proxy)
 				//disable h2 for the session
 				sess->h2_upgrade_state = 4;
 			} else {
-				h2_initialize_session(sess);
+				use_h2 = GF_TRUE;
 			}
 		}
 #endif
@@ -1271,7 +1338,7 @@ SSLConnectStatus gf_ssl_try_connect(GF_DownloadSession *sess, const char *proxy)
 
 		if (alpn_ret == 0 && selected.size == 2 && memcmp(selected.data, "h2", 2) == 0) {
 			GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[SSL] HTTP/2 negotiated via ALPN\n"));
-			h2_initialize_session(sess);
+			use_h2 = GF_TRUE;
 		} else {
 			GF_LOG(GF_LOG_DEBUG, GF_LOG_HTTP, ("[SSL] HTTP/2 not negotiated, falling back\n"));
 			sess->h2_upgrade_state = 4;
@@ -1283,13 +1350,20 @@ SSLConnectStatus gf_ssl_try_connect(GF_DownloadSession *sess, const char *proxy)
 
 #endif //gnutls
 
-	success = gf_ssl_check_cert(sess->ssl, sess->server_name);
+	//the TLS peer is the host we connected to (the proxy if any), as used for SNI
+	success = gf_ssl_check_cert(sess->ssl, proxy);
 	if (!success) {
 		gf_dm_disconnect(sess, HTTP_RESET_CONN);
 		sess->status = GF_NETIO_STATE_ERROR;
 		SET_LAST_ERR(GF_AUTHENTICATION_FAILURE)
 		gf_dm_sess_notify_state(sess, sess->status, sess->last_error);
 	}
+#ifdef GPAC_HAS_HTTP2
+	//only once the server is verified: other sessions to this server can then use the connection
+	else if (use_h2) {
+		h2_initialize_session(sess);
+	}
+#endif
 
 	sess->ssl_setup_time = (u32) (gf_sys_clock_high_res() - now);
 	return SSL_CONNECT_OK;

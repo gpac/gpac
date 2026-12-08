@@ -1560,6 +1560,8 @@ resetup_socket:
 			if ((sess->flags & GF_NETIO_SESSION_USE_QUIC)
 				&& !(sess->flags & GF_NETIO_SESSION_RETRY_QUIC)
 				&& (sess->dm->h3_mode!=H3_MODE_ONLY)
+				//a rejected server certificate is not a transport failure, do not retry over TCP
+				&& (e != GF_AUTHENTICATION_FAILURE)
 			) {
 				sess->flags &= ~GF_NETIO_SESSION_USE_QUIC;
 				sess->status = GF_NETIO_SETUP;

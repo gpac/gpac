@@ -78,6 +78,9 @@ void gf_ssl_shutdown(void *ssl);
 void *gf_ssl_server_context_new(const char *cert, const char *key, Bool for_quic);
 void gf_ssl_server_context_del(void *ssl_server_ctx);
 Bool gf_ssl_check_cert(void * ssl, const char *server_name);
+#ifndef GPAC_HAS_GNUTLS
+Bool gf_ssl_set_peer_name(void *ssl, const char *server_name);
+#endif
 
 #endif
 

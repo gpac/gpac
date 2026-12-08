@@ -511,7 +511,8 @@ static GF_Err rtpin_process(GF_Filter *filter)
 				}
 			}
 
-			if (e==GF_IP_CONNECTION_FAILURE) {
+			//connection failed or server certificate rejected
+			if ((e==GF_IP_CONNECTION_FAILURE) || (e==GF_AUTHENTICATION_FAILURE)) {
 				gf_filter_setup_failure(filter, e);
 				gf_rtsp_session_del(ctx->session->session);
 				ctx->session->session = NULL;

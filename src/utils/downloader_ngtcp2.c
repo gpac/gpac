@@ -143,6 +143,9 @@ typedef struct
 #endif
 	nghttp3_conn *http_conn;
 	ngtcp2_ccerr last_error;
+	//client only, name the server certificate is checked against, and check result
+	char *peer_name;
+	Bool cert_rejected;
 
 	//for both client and server
 	QuicHandshakeState handshake_state;
@@ -1177,6 +1180,7 @@ static void h3_destroy(struct _http_mux_session *hmux)
 #endif
 	if (qc->path.local.addr) gf_free(qc->path.local.addr);
 	if (qc->path.remote.addr) gf_free(qc->path.remote.addr);
+	if (qc->peer_name) gf_free(qc->peer_name);
 	if (qc->serv_conn) {
 		gf_list_del_item(qc->serv_conn->server->connections, qc->serv_conn);
 		gf_free(qc->serv_conn);
@@ -1330,6 +1334,13 @@ static int ngq_recv_rx_key(ngtcp2_conn *conn, ngtcp2_encryption_level level, voi
 	if (level != NGTCP2_ENCRYPTION_LEVEL_1RTT) return 0;
 	if (qc->http_conn) return GF_OK;
 
+	//client: the handshake does not fail on certificate errors, check the server before HTTP/3 is set up,
+	//as other sessions to this server can then use the connection
+	if (!qc->serv_conn && !gf_ssl_check_cert(qc->hmux->net_sess->ssl, qc->peer_name)) {
+		qc->cert_rejected = GF_TRUE;
+		return NGTCP2_ERR_CALLBACK_FAILURE;
+	}
+
 	GF_Err e = h3_setup_http3(qc->hmux);
 	if (e) return NGTCP2_ERR_CALLBACK_FAILURE;
 	return 0;
@@ -1447,6 +1458,7 @@ static GF_Err h3_initialize(GF_DownloadSession *sess, char *server, u32 server_p
 	}
 	ng_quic->serv_conn = qsc;
 	ng_quic->hmux = sess->hmux_sess;
+	if (!qsc && server) ng_quic->peer_name = gf_strdup(server);
 	sess->hmux_sess->hmux_udta = ng_quic;
 	ng_quic->conn_ref.get_conn = ngq_get_conn;
 	ng_quic->conn_ref.user_data = ng_quic;
@@ -1732,6 +1744,7 @@ err:
 	sess->hmux_sess = NULL;
 	if (ng_quic->path.local.addr) gf_free(ng_quic->path.local.addr);
 	if (ng_quic->path.remote.addr) gf_free(ng_quic->path.remote.addr);
+	if (ng_quic->peer_name) gf_free(ng_quic->peer_name);
 	gf_free(ng_quic);
 	return e;
 }
@@ -1749,9 +1762,11 @@ GF_Err http3_connect(GF_DownloadSession *sess, char *server, u32 server_port)
 
 	u32 res;
 	GF_Err e = gf_dm_sess_read(sess, sess->http_buf, sess->http_buf_size, &res);
+	GF_QuicConnection *qc = sess->hmux_sess ? sess->hmux_sess->hmux_udta : NULL;
+	//server certificate rejected in ngq_recv_rx_key: final, for this session and any other one using this connection
+	if (qc && qc->cert_rejected) return GF_AUTHENTICATION_FAILURE;
 	if (e) return e;
 
-	GF_QuicConnection *qc = sess->hmux_sess->hmux_udta;
 	if (qc->handshake_state==QUIC_HANDSHAKE_ERROR)
 		return GF_IP_CONNECTION_FAILURE;
 	if (qc->handshake_state<QUIC_HANDSHAKE_DONE) return GF_IP_NETWORK_EMPTY;
