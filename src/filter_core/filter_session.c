@@ -3690,6 +3690,12 @@ GF_Filter *gf_fs_load_source_dest_internal(GF_FilterSession *fsess, const char *
 	}
 	if (err) *err = GF_OK;
 
+	if (parent_url && ((url[0] =='#') || (url[0] =='?'))) {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_FILTER, ("Trying to load a fragment/cgi param \"%s\" with no URL, forbidden\n", url));
+		if (err) *err = GF_BAD_PARAM;
+		return NULL;
+	}
+
 	szForceExt[0] = 0;
 	mime_type = NULL;
 	//destination, extract mime from arguments
