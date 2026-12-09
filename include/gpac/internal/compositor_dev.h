@@ -298,7 +298,7 @@ struct __tag_compositor
 	Bool fullscreen_postponed;
 	Bool sys_frames_pending;
 
-	Bool amc, async;
+	Bool amc, async, hide;
 	u32 asr, ach, alayout, afmt, asize, avol, apan, abuf;
 	Double max_aspeed, max_vspeed;
 	u32 buffer, rbuffer, mbuffer, ntpsync;

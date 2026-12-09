@@ -783,7 +783,7 @@ GF_Err gf_sc_load(GF_Compositor *compositor)
 		compositor->msg_type |= GF_SR_CFG_SET_SIZE;
 	}
 
-	if (!compositor->player)
+	if (!compositor->player || compositor->hide)
 		compositor->init_flags = GF_VOUT_INIT_HIDE;
 
 	if (gf_opts_get_key("temp", "gpac-help")) {
