@@ -337,6 +337,10 @@ static GF_Err gf_m2ts_dsmcc_download_data(GF_M2TS_DSMCC_OVERLORD *dsmcc_overlord
 					GF_LOG(GF_LOG_INFO, GF_LOG_CONTAINER, ("[Process DSMCC] Error block_size should be >= to DownloadDataBlock->dataBlocksize , abording the processing \n"));
 					return GF_CORRUPTED_DATA;
 				}
+				if (dsmcc_module->byte_sift > dsmcc_module->size || DownloadDataBlock->dataBlocksize > dsmcc_module->size - dsmcc_module->byte_sift) {
+					GF_LOG(GF_LOG_INFO, GF_LOG_CONTAINER, ("[Process DSMCC] Error accumulated block data exceeds declared module size, abording the processing \n"));
+					return GF_CORRUPTED_DATA;
+				}
 				DownloadDataBlock->blockDataByte = (char*)gf_calloc(DownloadDataBlock->dataBlocksize,sizeof(char));
 				*data_shift = (u32)(gf_bs_get_position(bs));
 				gf_bs_read_data(bs,DownloadDataBlock->blockDataByte,DownloadDataBlock->dataBlocksize);
