@@ -60,7 +60,7 @@ jobs:
             build-essential ca-certificates git file ncurses-base ncurses-bin pkg-config time zlib1g-dev \
             libssl-dev libnghttp2-dev libnghttp3-dev libngtcp2-dev libngtcp2-crypto-ossl-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: true
           fetch-depth: 128
@@ -100,6 +100,9 @@ jobs:
           cd testsuite
           ./make_tests.sh -p=0 -warn scripts/http.sh scripts/out_http.sh
 
+      - name: Check test results
+        run: python3 .github/scripts/check_test_results.py
+
 
 
 
@@ -121,14 +124,14 @@ jobs:
             build-essential ca-certificates cmake file git libnghttp2-dev libssl-dev \
             ncurses-base ncurses-bin pkg-config time zlib1g-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: true
           fetch-depth: 128
           fetch-tags: true
 
       - name: Check out GPAC's picoquic fork
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: gpac/picoquic
           path: picoquic
@@ -164,3 +167,6 @@ jobs:
           export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           cd testsuite
           ./make_tests.sh -p=0 -warn scripts/http.sh scripts/out_http.sh
+
+      - name: Check test results
+        run: python3 .github/scripts/check_test_results.py
