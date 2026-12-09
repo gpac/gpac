@@ -3371,9 +3371,6 @@ void gf_m2ts_demux_del(GF_M2TS_Demuxer *ts)
 			gf_dir_cleanup(dsmcc_overlord->root_dir);
 			gf_rmdir(dsmcc_overlord->root_dir);
 			gf_m2ts_delete_dsmcc_overlord(dsmcc_overlord);
-			if(ts->dsmcc_root_dir) {
-				gf_free(ts->dsmcc_root_dir);
-			}
 #endif
 		}
 		gf_list_del(ts->dsmcc_controler);
