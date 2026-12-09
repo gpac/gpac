@@ -91,6 +91,9 @@ GF_Err gf_dm_quic_server_new(GF_DownloadManager *dm, void *ssl_ctx, GF_QuicServe
 	Bool (*accept_conn)(void *udta, GF_DownloadSession *sess, const char *address, u32 port),
 	void *udta);
 
+#ifdef GPAC_HAS_NGTCP2
+void gf_dm_quic_server_wait_for_client_close(GF_QuicServer *qs);
+#endif
 void gf_dm_quic_server_del(GF_QuicServer *qs);
 GF_Socket *gf_dm_quic_get_socket(GF_QuicServer *qs);
 GF_Err gf_dm_quic_process(GF_QuicServer *qs);

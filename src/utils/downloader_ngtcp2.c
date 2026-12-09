@@ -87,6 +87,7 @@ struct __gf_quic_server
 	GF_List *connections;
 	u8 secret[GF_SHA256_DIGEST_SIZE];
 	Bool validate_address;
+	Bool wait_for_client_close;
 	u32 stateless_reset_count;
 
 };
@@ -185,6 +186,7 @@ typedef struct
 	u32 local_buf_sent, local_buf_ack;
 	Bool wait_ack;
 	Bool is_put;
+	Bool wait_for_client_close;
 
 	//we use a double buffer so that we can write to the second buffer while sending the first one:
 	//- we cannot reallocate the first buffer if commited for sent
@@ -725,6 +727,9 @@ static GF_Err h3_setup_http3(GF_HMUX_Session *hmux_sess)
 	nghttp3_settings_default(&settings);
 	settings.qpack_max_dtable_capacity = 4096;
 	settings.qpack_blocked_streams = 100;
+	//Keep the final reply decodable if retransmission reorders the response and encoder streams.
+	if (qc->serv_conn && qc->serv_conn->server->wait_for_client_close)
+		settings.qpack_encoder_max_dtable_capacity = 0;
 
 	const nghttp3_mem *mem = nghttp3_mem_default();
 
@@ -976,6 +981,12 @@ static GF_Err h3_send_reply(GF_DownloadSession *sess, u32 reply_code, const char
 		return GF_BAD_PARAM;
 	}
 
+	//The client can still be waiting for its upload ACK after receiving the reply.
+	qr = sess->hmux_priv;
+	if (qr && qr->is_put && qc->serv_conn && qc->serv_conn->server->wait_for_client_close
+		&& (reply_code>=200) && (reply_code<300))
+		qr->wait_for_client_close = GF_TRUE;
+
 	//in case we have a body already setup with this reply
 	//if none, this will call write anyway
 	h3_data_pending(sess);
@@ -1208,10 +1219,27 @@ static GF_Err h3_async_flush(GF_DownloadSession *sess, Bool for_close)
 			return e;
 		}
 	}
-	h3_data_pending(sess);
+	GF_QuicDataRead *qr = sess->hmux_priv;
+	Bool wait_for_client_close = for_close && qr->wait_for_client_close;
+	Bool upload_pending = for_close && !sess->server_mode && (qr->local_buf_sent>qr->local_buf_ack);
+	//Run QUIC recovery timers while either side is still completing an upload.
+	if (wait_for_client_close || upload_pending) {
+		u64 now = ngtcp2_timestamp();
+		if (ngtcp2_conn_get_expiry(qc->conn) <= now) {
+			int rv = ngtcp2_conn_handle_expiry(qc->conn, now);
+			if (rv) {
+				gf_mx_v(sess->mx);
+				return GF_IP_CONNECTION_CLOSED;
+			}
+		}
+	}
+	GF_Err flush_err = h3_data_pending(sess);
 	gf_mx_v(sess->mx);
 
-	GF_QuicDataRead *qr = sess->hmux_priv;
+	if ((wait_for_client_close || upload_pending) && flush_err && (flush_err!=GF_IP_NETWORK_EMPTY))
+		return GF_IP_CONNECTION_CLOSED;
+	if (wait_for_client_close)
+		return GF_IP_NETWORK_EMPTY;
 	if (for_close) {
 		if (qr->local_buf_sent>qr->local_buf_ack)
 			return GF_IP_NETWORK_EMPTY;
@@ -1614,6 +1642,9 @@ static GF_Err h3_initialize(GF_DownloadSession *sess, char *server, u32 server_p
 		settings.token = srv_hd ? srv_hd->token : NULL;
 		settings.tokenlen = srv_hd ? srv_hd->tokenlen : 0;
 		settings.token_type = token_type;
+		//A one-shot server may stop before a delayed ACK for the upload FIN is due.
+		if (qsc->server->wait_for_client_close)
+			settings.ack_thresh = 1;
 		settings.max_window = 6000000;
 		settings.max_stream_window = 6000000;
 	}
@@ -1819,6 +1850,11 @@ GF_Err gf_dm_quic_server_new(GF_DownloadManager *dm, void *ssl_ctx, GF_QuicServe
 	*oq = tmp;
 	return GF_OK;
 }
+void gf_dm_quic_server_wait_for_client_close(GF_QuicServer *qs)
+{
+	qs->wait_for_client_close = GF_TRUE;
+}
+
 void gf_dm_quic_server_del(GF_QuicServer *qs)
 {
 	gf_list_del(qs->connections);
