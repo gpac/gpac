@@ -315,7 +315,14 @@ GF_Err gf_cfg_save(GF_Config *iniFile)
 	if (iniFile->skip_changes) return GF_OK;
 	if (!iniFile->fileName) return GF_OK;
 
+#if defined(GPAC_CONFIG_EMSCRIPTEN) || defined(_WIN32_WCE)
 	file = gf_fopen(iniFile->fileName, "wt");
+#else
+	/* Write to a sibling temp file then atomically rename onto the target*/
+	char tmpPath[GF_MAX_PATH + 16];
+	snprintf(tmpPath, sizeof(tmpPath), "%s.tmp-%u", iniFile->fileName, gf_sys_get_process_id());
+	file = gf_fopen(tmpPath, "wt");
+#endif
 	if (!file) return GF_IO_ERR;
 
 	i=0;
@@ -334,6 +341,10 @@ GF_Err gf_cfg_save(GF_Config *iniFile)
 		}
 	}
 	gf_fclose(file);
+#if !defined(GPAC_CONFIG_EMSCRIPTEN) && !defined(_WIN32_WCE)
+	/* now move file */
+	if (gf_file_move(tmpPath, iniFile->fileName) != GF_OK) return GF_IO_ERR;
+#endif
 	return GF_OK;
 }
 

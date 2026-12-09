@@ -791,11 +791,27 @@ static GF_Config *create_default_config(char *file_path, const char *profile)
 		}
 		GF_LOG(GF_LOG_INFO, GF_LOG_CORE, ("Trying to create config file: %s\n", szPath ));
 
+#if defined(GPAC_CONFIG_EMSCRIPTEN) || defined(_WIN32_WCE)
+		/* no atomic rename onto an existing file here, so keep the plain create */
 		f = gf_fopen(szPath, "wt");
 		if (!f) return NULL;
 		gf_fclose(f);
-
 		cfg = gf_cfg_new(NULL, szPath);
+#else
+		/* Probe the directory through a temp file rather than opening the config with "wt" which would truncate it */
+		char szTmp[GF_MAX_PATH + 16];
+		snprintf(szTmp, sizeof(szTmp), "%s.tmp-%u", szPath, gf_sys_get_process_id());
+		f = gf_fopen(szTmp, "wt");
+		if (!f) return NULL;
+		gf_fclose(f);
+		gf_file_delete(szTmp);
+
+		cfg = gf_cfg_new(NULL, NULL);
+		if (cfg) {
+			GF_Err gf_cfg_set_filename(GF_Config *iniFile, const char * fileName);
+			gf_cfg_set_filename(cfg, szPath);
+		}
+#endif
 	}
 
 	if (!cfg) return NULL;

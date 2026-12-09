@@ -394,7 +394,7 @@ GF_Err gf_file_move(const char *fileName, const char *newFileName)
 		if (wcsNewFileName) gf_free(wcsNewFileName);
 		e = GF_IO_ERR;
 	} else {
-		op_result = MoveFileW(wcsFileName, wcsNewFileName);
+		op_result = MoveFileExW(wcsFileName, wcsNewFileName, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 		gf_free(wcsFileName);
 		gf_free(wcsNewFileName);
 		if ( op_result == 0 )
