@@ -1310,6 +1310,11 @@ static GF_Err rtspout_process_session_signaling(GF_Filter *filter, GF_RTSPOutCtx
 	e = gf_rtsp_get_command(sess->rtsp, sess->command);
 	if (e==GF_IP_NETWORK_EMPTY) return GF_OK;
 
+	//malformed or oversized request in server mode: only drop the connection of this client
+	if (!ctx->dst && ((e==GF_BUFFER_TOO_SMALL) || (e==GF_NON_COMPLIANT_BITSTREAM) || (e==GF_REMOTE_SERVICE_ERROR))) {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_RTP, ("[RTSP] Invalid request from %s: %s, closing connection\n", sess->peer_address, gf_error_to_string(e)));
+		e = GF_IP_CONNECTION_CLOSED;
+	}
 	//delete RTSP session but not the RTP traffic
 	if (e==GF_IP_CONNECTION_CLOSED) {
 		gf_rtsp_session_del(sess->rtsp);

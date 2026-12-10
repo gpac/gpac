@@ -29,6 +29,8 @@
 
 #include <gpac/token.h>
 
+//in rtsp_common.c
+u32 gf_rtsp_parse_content_length(const char *value, u32 len);
 
 GF_EXPORT
 GF_RTSPResponse *gf_rtsp_response_new()
@@ -212,7 +214,7 @@ void gf_rtsp_set_response_value(GF_RTSPResponse *rsp, char *Header, char *Value)
 	else if (!stricmp(Header, "Connection")) rsp->Connection = gf_strdup(Value);
 	else if (!stricmp(Header, "Content-Base")) rsp->Content_Base = gf_strdup(Value);
 	else if (!stricmp(Header, "Content-Encoding")) rsp->Content_Encoding = gf_strdup(Value);
-	else if (!stricmp(Header, "Content-Length")) sscanf(Value, "%u", &rsp->Content_Length);
+	else if (!stricmp(Header, "Content-Length")) rsp->Content_Length = gf_rtsp_parse_content_length(Value, (u32) strlen(Value));
 	else if (!stricmp(Header, "Content-Language")) rsp->Content_Language = gf_strdup(Value);
 	else if (!stricmp(Header, "Content-Location")) rsp->Content_Location = gf_strdup(Value);
 	else if (!stricmp(Header, "Content-Type")) rsp->Content_Type = gf_strdup(Value);
@@ -341,7 +343,8 @@ GF_Err RTSP_ParseResponseHeader(GF_RTSPSession *sess, GF_RTSPResponse *rsp, u32 
 	Pos = gf_token_get(LineBuffer, Pos, "\t\r\n", ValBuf, 400);
 	if (Pos > 0) rsp->ResponseInfo = gf_strdup(ValBuf);
 
-	return gf_rtsp_parse_header(buffer + ret, Size - ret, BodyStart, NULL, rsp);
+	//BodyStart is relative to the start of the message, make it relative to the header lines
+	return gf_rtsp_parse_header(buffer + ret, Size - ret, (BodyStart > (u32) ret) ? (BodyStart - (u32) ret) : 0, NULL, rsp);
 }
 
 
@@ -367,7 +370,7 @@ GF_Err gf_rtsp_get_response(GF_RTSPSession *sess, GF_RTSPResponse *rsp)
 {
 	GF_Err e;
 	Bool force_reset = GF_FALSE;
-	u32 BodyStart, size;
+	u32 BodyStart, size, msg_avail;
 
 	if (!sess || !rsp) return GF_BAD_PARAM;
 	gf_rtsp_response_reset(rsp);
@@ -393,9 +396,14 @@ GF_Err gf_rtsp_get_response(GF_RTSPSession *sess, GF_RTSPResponse *rsp)
 
 	//get the reply
 	gf_rtsp_get_body_info(sess, &BodyStart, &size, GF_FALSE);
+	msg_avail = (sess->CurrentPos < sess->CurrentSize) ? (sess->CurrentSize - sess->CurrentPos) : 0;
+	if (!BodyStart || (BodyStart > msg_avail)) {
+		e = GF_NON_COMPLIANT_BITSTREAM;
+		goto reset_buffer;
+	}
 
 	if (!strncmp(sess->tcp_buffer+sess->CurrentPos, "HTTP", 4)) {
-		sess->CurrentPos += BodyStart + rsp->Content_Length;
+		sess->CurrentPos += BodyStart;
 		e = GF_IP_NETWORK_EMPTY;
 		goto exit;
 	}
@@ -403,23 +411,23 @@ GF_Err gf_rtsp_get_response(GF_RTSPSession *sess, GF_RTSPResponse *rsp)
 
 	//copy the body if any
 	if (!e && rsp->Content_Length) {
-		u32 rsp_size = sess->CurrentSize - sess->CurrentPos;
-		if (rsp_size < rsp->Content_Length) {
+		if (rsp->Content_Length > msg_avail - BodyStart) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSP] Invalid content length %u - Response was: \n%s\n", rsp->Content_Length, sess->tcp_buffer+sess->CurrentPos));
 			e = GF_NON_COMPLIANT_BITSTREAM;
-			goto exit;
+		} else {
+			rsp->body = (char *)gf_malloc(sizeof(char) * (rsp->Content_Length));
+			if (!rsp->body) e = GF_OUT_OF_MEM;
+			else memcpy(rsp->body, sess->tcp_buffer+sess->CurrentPos + BodyStart, rsp->Content_Length);
 		}
-		rsp->body = (char *)gf_malloc(sizeof(char) * (rsp->Content_Length));
-		memcpy(rsp->body, sess->tcp_buffer+sess->CurrentPos + BodyStart, rsp->Content_Length);
 	}
 
 	GF_LOG(GF_LOG_INFO, GF_LOG_RTP, ("[RTSP] Got Response:\n%s\n", sess->tcp_buffer+sess->CurrentPos));
 
+	//malformed message: we cannot resync on the next message, reset the TCP buffer
+	if (e) goto reset_buffer;
+
 	//reset TCP buffer
 	sess->CurrentPos += BodyStart + rsp->Content_Length;
-
-
-	if (e) goto exit;
 
 	//update RTSP aggreagation info
 	if (sess->NbPending) sess->NbPending -= 1;
@@ -462,6 +470,12 @@ GF_Err gf_rtsp_get_response(GF_RTSPSession *sess, GF_RTSPResponse *rsp)
 	if (!strcmp(sess->RTSPLastRequest, GF_RTSP_TEARDOWN)) {
 		sess->last_session_id = NULL;
 	}
+
+	goto exit;
+
+reset_buffer:
+	sess->CurrentPos = sess->CurrentSize = 0;
+	sess->tcp_buffer[0] = 0;
 
 exit:
 	if (rsp->Connection && !stricmp(rsp->Connection, "Close"))
