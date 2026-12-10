@@ -906,12 +906,12 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 		char *l = gf_fgets(szURL, GF_MAX_PATH, f);
 		if (l) {
 			u32 skip = 0;
-			while (1) {
+			while (szURL[skip]) {
 				char *sep = strchr(" \r\t", szURL[skip]);
 				if (!sep) break;
 				skip++;
 			}
-			if (skip)
+			if (skip && (u32)strlen(szURL)+1>skip)
 				memmove(szURL, szURL+skip, (u32) strlen(szURL)+1-skip);
 		}
 		if (!l || (gf_feof(f) && !szURL[0]) ) {

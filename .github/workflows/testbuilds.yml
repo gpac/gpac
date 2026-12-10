@@ -32,6 +32,7 @@ jobs:
             gmake distclean
             ./configure
             gmake
+            gmake unit_tests
             gmake install
             uname -a
             which gpac
@@ -79,6 +80,7 @@ jobs:
           grep -Fx '#define GPAC_HAS_NGTCP2' config.h
 
           make -j"$(nproc)"
+          make unit_tests
 
           echo ; echo check binary...
           export LD_LIBRARY_PATH="$PWD/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -155,6 +157,7 @@ jobs:
           grep -Fx 'HAS_GNUTLS=no' config.mak
           grep -Fx '#define GPAC_HAS_PICOQUIC' config.h
           make -j"$(nproc)"
+          make unit_tests
 
           export LD_LIBRARY_PATH="$PWD/bin/gcc${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           bin/gcc/gpac -p=0 -h bin
