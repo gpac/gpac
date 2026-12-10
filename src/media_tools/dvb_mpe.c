@@ -496,10 +496,15 @@ static void gf_m2ts_Delete_IpPacket(GF_M2TS_IP_Packet *ip_packet)
 
 
 
+/* Validate the full INT section structure before section_DSMCC_INT parses it.
+   The parser trusts descriptor-declared lengths when copying or reading payloads,
+   so every byte it may read is checked here against the section size, replicating
+   the parser's consumption of the platform, operational and target descriptor loops. */
 static Bool dvb_int_platform_descriptors_valid(const u8 *data, u32 data_size)
 {
-	u32 remaining, descriptor_length;
+	u32 remaining, descriptor_length, pos;
 	const u8 *descriptor;
+	s32 length;
 
 	if (!data || data_size < 18) return GF_FALSE;
 	remaining = ((data[12] & 0x0F) << 8) | data[13];
@@ -514,6 +519,50 @@ static Bool dvb_int_platform_descriptors_valid(const u8 *data, u32 data_size)
 			&& (descriptor[1] < 3)) return GF_FALSE;
 		descriptor += descriptor_length;
 		remaining -= descriptor_length;
+	}
+
+	/* stream descriptor loops, consumed by section_DSMCC_INT as pairs of
+	   operational and target loops while more than the CRC bytes remain */
+	pos = 14 + (((data[12] & 0x0F) << 8) | data[13]);
+	length = (s32)data_size - 12 - 2 - (s32)(((data[12] & 0x0F) << 8) | data[13]);
+	while (length > 4) {
+		Bool stop = GF_FALSE;
+		u32 pass;
+		for (pass = 0; pass < 2 && !stop; pass++) {
+			u32 loop_length, loop_pos;
+			s32 loop_len;
+			if (pos + 2 > data_size) return GF_FALSE;
+			loop_length = (data[pos] & 0xF) | data[pos+1];
+			if ((s32)loop_length > length) {
+				stop = GF_TRUE;
+				break;
+			}
+			loop_pos = pos + 2;
+			loop_len = (s32)loop_length;
+			while (loop_len > 0) {
+				u32 desc_len;
+				if (loop_pos + 2 > data_size) return GF_FALSE;
+				desc_len = (u32)data[loop_pos+1] + 2;
+				if (loop_pos + desc_len > data_size) return GF_FALSE;
+				if (data[loop_pos] == GF_M2TS_DVB_TIME_SLICE_FEC_DESCRIPTOR) {
+					/* parser reads 3 payload bytes unconditionally */
+					if ((data[loop_pos+1] < 3) || (loop_pos + 5 > data_size)) return GF_FALSE;
+				}
+				if (data[loop_pos] == GF_M2TS_DVB_STREAM_LOCATION_DESCRIPTOR) {
+					/* parser reads 9 payload bytes unconditionally */
+					if ((data[loop_pos+1] < 9) || (loop_pos + 11 > data_size)) return GF_FALSE;
+				}
+				if (data[loop_pos] == GF_M2TS_PRIVATE_DATA_INDICATOR_DESCRIPTOR) {
+					/* parser reads target entries in strides of 5 bytes */
+					if (data[loop_pos+1] % 5) return GF_FALSE;
+				}
+				loop_pos += desc_len;
+				loop_len -= (s32)desc_len;
+			}
+			pos += loop_length + 2;
+			length -= (s32)(loop_length + 2);
+		}
+		if (stop) break;
 	}
 	return GF_TRUE;
 }
