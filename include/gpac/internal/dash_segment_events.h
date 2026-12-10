@@ -12,6 +12,8 @@
 
 #include <gpac/mpd.h>
 
+#ifndef GPAC_DISABLE_MPD
+
 /* Boundary transitions. Other values are reserved for future event types. */
 #define GF_DASH_SEGMENT_EVENT_START 1
 #define GF_DASH_SEGMENT_EVENT_END   2
@@ -77,5 +79,7 @@ static GFINLINE void gf_dash_segment_event_associations_del(GF_DASH_SegmentConte
     gf_list_del(segment->event_associations);
     segment->event_associations = NULL;
 }
+
+#endif /* GPAC_DISABLE_MPD */
 
 #endif /* GPAC_INTERNAL_DASH_SEGMENT_EVENTS_H */

@@ -1441,12 +1441,13 @@ static void xml_http_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_
 
 static JSValue xhr_load_class(JSContext *c)
 {
-	if (! xhrClass.class_id) {
-		JS_NewClassID(&xhrClass.class_id);
+	JSRuntime *rt = JS_GetRuntime(c);
+	if (!JS_IsRegisteredClass(rt, xhrClass.class_id)) {
+		GF_NewClassID(&xhrClass.class_id);
 		xhrClass.class.class_name = "XMLHttpRequest";
 		xhrClass.class.finalizer = xml_http_finalize;
 		xhrClass.class.gc_mark = xml_http_gc_mark;
-		JS_NewClass(JS_GetRuntime(c), xhrClass.class_id, &xhrClass.class);
+		JS_NewClass(rt, xhrClass.class_id, &xhrClass.class);
 	}
 	JSValue proto = JS_NewObjectClass(c, xhrClass.class_id);
 	JS_SetPropertyFunctionList(c, proto, xhr_Funcs, countof(xhr_Funcs));

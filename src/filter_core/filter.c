@@ -181,7 +181,7 @@ static const char *gf_filter_get_args_stripped(GF_FilterSession *fsess, const ch
 	return args_striped;
 }
 
-GF_NOT_EXPORTED const char *gf_filter_get_dst_args(GF_Filter *filter)
+const char *gf_filter_get_dst_args(GF_Filter *filter)
 {
 	return gf_filter_get_args_stripped(filter->session, filter->dst_args, GF_TRUE);
 }
@@ -4873,6 +4873,9 @@ GF_Err gf_filter_pid_raw_new(GF_Filter *filter, const char *url, const char *loc
 				if (a_mime && (score > max_score)) {
 					probe_mime = a_mime;
 					max_score = score;
+					//if we have a supported score, use score and mime and stop scanning.
+					if (score == GF_FPROBE_SUPPORTED)
+						break;
 				}
 			}
 		}
@@ -5896,7 +5899,7 @@ const char *gf_filter_meta_get_instances(GF_Filter *filter)
 	return filter ? filter->meta_instances : NULL;
 }
 
-GF_NOT_EXPORTED void gf_filter_skip_seg_size_events(GF_Filter *filter)
+void gf_filter_skip_seg_size_events(GF_Filter *filter)
 {
 	if (filter) filter->no_segsize_evts=GF_TRUE;
 }

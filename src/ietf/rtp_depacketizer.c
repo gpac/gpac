@@ -1273,7 +1273,7 @@ static GF_Err payt_set_param(GF_RTPDepacketizer *rtp, char *param_name, char *pa
 	char valS[3];
 	GF_BitStream *bs;
 
-	if (!rtp || !param_name) return GF_BAD_PARAM;
+	if (!rtp || !param_name || !param_val) return GF_BAD_PARAM;
 
 	/*1 - mpeg4-generic / RFC 3016 payload type items*/
 

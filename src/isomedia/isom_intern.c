@@ -1050,8 +1050,10 @@ GF_ISOFile *gf_isom_open_file(const char *fileName, GF_ISOOpenMode OpenMode, con
 
 #else
 
-		//set a default output name for edited file
-		mov->finalName = gf_strdup("out_");
+		//set a default output name for edited file - make it unique, use pid
+		char szPid[32];
+		snprintf(szPid, sizeof(szPid), "out_%u_", gf_sys_get_process_id());
+		mov->finalName = gf_strdup(szPid);
 		gf_dynstrcat(&mov->finalName, fileName, NULL);
 
 		if (!mov->finalName) {

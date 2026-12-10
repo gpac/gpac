@@ -850,6 +850,12 @@ void dvbin_cleanreg(GF_FilterSession *session, GF_FilterRegister *freg)
 #if defined(GPAC_HAS_LINUX_DVB) || !defined(GPAC_DISABLE_DOC)
 static GF_Err dvbin_list_channels(GF_FilterRegister *for_reg, void *_for_ctx)
 {
+
+#if defined(GPAC_DISABLE_DOC)
+	return GF_OK;
+#else
+
+
 #if defined(GPAC_HAS_LINUX_DVB)
 	GF_DVBLinuxCtx *for_ctx = _for_ctx;
 #endif
@@ -913,6 +919,7 @@ static GF_Err dvbin_list_channels(GF_FilterRegister *for_reg, void *_for_ctx)
 		DVBLinuxRegister.register_free = dvbin_cleanreg;
 	}
 	return GF_OK;
+#endif
 }
 #endif
 
@@ -941,5 +948,3 @@ const GF_FilterRegister *dvbin_register(GF_FilterSession *session)
 
 	return &DVBLinuxRegister;
 }
-
-

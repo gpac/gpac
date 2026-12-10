@@ -427,7 +427,7 @@ static void gf_filter_pid_inst_delete_task(GF_FSTask *task)
 	//we still have packets out there!
 	if (pidinst->pid->nb_shared_packets_out) {
 		//special case for disconnect of fanouts, destroy even if shared packets out
-		if (!pid->num_destinations || ((pid->num_destinations>=1) && (gf_list_find(pid->destinations, pidinst)>=0))) {
+		if ((!pid->num_destinations && pidinst->filter) || ((pid->num_destinations>=1) && (gf_list_find(pid->destinations, pidinst)>=0))) {
 			TASK_REQUEUE(task)
 			return;
 		}
@@ -6112,7 +6112,7 @@ GF_FilterPid *gf_filter_pid_new(GF_Filter *filter)
 	return pid;
 }
 
-GF_NOT_EXPORTED void gf_filter_pid_del(GF_FilterPid *pid)
+void gf_filter_pid_del(GF_FilterPid *pid)
 {
 	GF_LOG(GF_LOG_INFO, GF_LOG_FILTER, ("Filter %s pid %s destruction (%p)\n", pid->filter->name, pid->name, pid));
 	while (gf_list_count(pid->destinations)) {
@@ -10325,7 +10325,7 @@ void gf_filter_pid_send_flush(GF_FilterPid *pid)
 	pid->eos_keepalive = GF_TRUE;
 }
 
-GF_NOT_EXPORTED void gf_filter_pid_force_single_link(GF_FilterPid *pid)
+void gf_filter_pid_force_single_link(GF_FilterPid *pid)
 {
 	if (!pid) return;
 	if (PID_IS_INPUT(pid)) {
@@ -10334,7 +10334,7 @@ GF_NOT_EXPORTED void gf_filter_pid_force_single_link(GF_FilterPid *pid)
 	}
 	pid->link_flags |= PID_FORCE_SINGLE;
 }
-GF_NOT_EXPORTED void gf_filter_pid_disable_clone(GF_FilterPid *pid)
+void gf_filter_pid_disable_clone(GF_FilterPid *pid)
 {
 	if (!pid) return;
 	if (PID_IS_INPUT(pid)) {

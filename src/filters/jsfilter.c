@@ -4802,8 +4802,10 @@ void js_load_constants(JSContext *ctx, JSValue global_obj)
 
 
 	//initialize filter event class
-	JS_NewClassID(&jsf_event_class_id);
-	JS_NewClass(JS_GetRuntime(ctx), jsf_event_class_id, &jsf_event_class);
+	if (!JS_IsRegisteredClass(JS_GetRuntime(ctx), jsf_event_class_id)) {
+		GF_NewClassID(&jsf_event_class_id);
+		JS_NewClass(JS_GetRuntime(ctx), jsf_event_class_id, &jsf_event_class);
+	}
 	JSValue evt_proto = JS_NewObjectClass(ctx, jsf_event_class_id);
 	JS_SetPropertyFunctionList(ctx, evt_proto, jsf_event_funcs, countof(jsf_event_funcs));
 	JS_SetClassProto(ctx, jsf_event_class_id, evt_proto);
@@ -4861,34 +4863,41 @@ static GF_Err jsfilter_initialize_ex(GF_Filter *filter, JSContext *custom_ctx)
 
 
 
-	//initialize filter class and create a single filter object in global scope
-	JS_NewClassID(&jsf_filter_class_id);
-	JS_NewClass(rt, jsf_filter_class_id, &jsf_filter_class);
+	//initialize filter class and related classes
+	if (!JS_IsRegisteredClass(rt, jsf_filter_class_id)) {
+		GF_NewClassID(&jsf_filter_class_id);
+		JS_NewClass(rt, jsf_filter_class_id, &jsf_filter_class);
 
+		//initialize filter instance class
+		GF_NewClassID(&jsf_filter_inst_class_id);
+		JS_NewClass(rt, jsf_filter_inst_class_id, &jsf_filter_inst_class);
+
+		//initialize filter pid class
+		GF_NewClassID(&jsf_pid_class_id);
+		JS_NewClass(rt, jsf_pid_class_id, &jsf_pid_class);
+
+		//initialize filter packet class
+		GF_NewClassID(&jsf_pck_class_id);
+		JS_NewClass(rt, jsf_pck_class_id, &jsf_pck_class);
+	}
+
+	//create a single filter object in global scope
 	jsf->filter_obj = JS_NewObjectClass(jsf->ctx, jsf_filter_class_id);
 	JS_SetPropertyFunctionList(jsf->ctx, jsf->filter_obj, jsf_filter_funcs, countof(jsf_filter_funcs));
 	JS_SetOpaque(jsf->filter_obj, jsf);
 	if (!custom_ctx)
 		JS_SetPropertyStr(jsf->ctx, global_obj, "filter", jsf->filter_obj);
 
-	//initialize filter instance class
-	JS_NewClassID(&jsf_filter_inst_class_id);
-	JS_NewClass(rt, jsf_filter_inst_class_id, &jsf_filter_inst_class);
+
 	JSValue finst_proto = JS_NewObjectClass(jsf->ctx, jsf_filter_inst_class_id);
 	JS_SetPropertyFunctionList(jsf->ctx, finst_proto, jsf_filter_inst_funcs, countof(jsf_filter_inst_funcs));
 	JS_SetClassProto(jsf->ctx, jsf_filter_inst_class_id, finst_proto);
 
-	//initialize filter pid class
-	JS_NewClassID(&jsf_pid_class_id);
-	JS_NewClass(rt, jsf_pid_class_id, &jsf_pid_class);
 	JSValue pid_proto = JS_NewObjectClass(jsf->ctx, jsf_pid_class_id);
 	JS_SetPropertyFunctionList(jsf->ctx, pid_proto, jsf_pid_funcs, countof(jsf_pid_funcs));
 	JS_SetClassProto(jsf->ctx, jsf_pid_class_id, pid_proto);
 
 
-	//initialize filter packet class
-	JS_NewClassID(&jsf_pck_class_id);
-	JS_NewClass(rt, jsf_pck_class_id, &jsf_pck_class);
 	JSValue pck_proto = JS_NewObjectClass(jsf->ctx, jsf_pck_class_id);
 	JS_SetPropertyFunctionList(jsf->ctx, pck_proto, jsf_pck_funcs, countof(jsf_pck_funcs));
 	JS_SetClassProto(jsf->ctx, jsf_pck_class_id, pck_proto);

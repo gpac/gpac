@@ -806,6 +806,12 @@ static void rtspout_send_event(GF_RTSPOutSession *sess, Bool send_stop, Bool sen
 	}
 }
 
+/*returns GF_TRUE if peer is gone: GF_IP_NETWORK_FAILURE ( UDP sendto on unreachable port) + usual control errors*/
+static Bool rtspout_client_gone(GF_Err e)
+{
+	return (e==GF_IP_CONNECTION_CLOSED) || (e==GF_IP_CONNECTION_FAILURE) || (e==GF_IP_NETWORK_FAILURE);
+}
+
 static GF_Err rtspout_process_rtp(GF_Filter *filter, GF_RTSPOutCtx *ctx, GF_RTSPOutSession *sess)
 {
 	GF_Err e = GF_OK;
@@ -819,7 +825,8 @@ static GF_Err rtspout_process_rtp(GF_Filter *filter, GF_RTSPOutCtx *ctx, GF_RTSP
 	if (sess->rtsp && sess->interleave) {
 		e = gf_rtsp_check_connection(sess->rtsp);
 		if (e==GF_IP_NETWORK_EMPTY) {
-			ctx->next_wake_us = 100;
+			if (ctx->next_wake_us && (ctx->next_wake_us > 100))
+				ctx->next_wake_us = 100;
 			return GF_OK;
 		} else if (e) {
 			return e;
@@ -829,7 +836,7 @@ static GF_Err rtspout_process_rtp(GF_Filter *filter, GF_RTSPOutCtx *ctx, GF_RTSP
 	e = rtpout_process_rtp(sess->streams, &sess->active_stream, sess->loop, ctx->delay, &sess->active_stream_idx, sess->sys_clock_at_init, &sess->active_min_ts_microsec, sess->microsec_ts_init, &sess->wait_for_loop, &repost_delay_us, &sess->first_RTCP_sent, sess->base_pid_id);
 
 	if (e) {
-		if ((e==GF_IP_CONNECTION_CLOSED) || (e==GF_IP_CONNECTION_FAILURE)) {
+		if (rtspout_client_gone(e)) {
 			sess->play_state = 0;
 			rtspout_send_event(sess, GF_TRUE, GF_FALSE, 0);
 
@@ -1776,12 +1783,21 @@ static GF_Err rtspout_process(GF_Filter *filter)
 			count--;
 			continue;
 		}
+		//a client hanging up is normal traffic for a server, not a session error
+		if (!ctx->dst && rtspout_client_gone(sess_err)) sess_err = GF_OK;
 		if (sess_err) e |= sess_err;
 		if (!sess) break;
 
 		if (sess->play_state==1) {
 			sess_err = rtspout_process_rtp(filter, ctx, sess);
+			if (!ctx->dst && rtspout_client_gone(sess_err)) sess_err = GF_OK;
 			if (sess_err) e |= sess_err;
+			//rtspout_process_rtp deletes the session on client disconnect
+			if (gf_list_find(ctx->sessions, sess)<0) {
+				i--;
+				count--;
+				continue;
+			}
 		}
 
 		if (ctx->runfor>0) {

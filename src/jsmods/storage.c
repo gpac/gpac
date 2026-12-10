@@ -198,13 +198,13 @@ static JSValue storage_constructor(JSContext *ctx, JSValueConst new_target, int 
 
 static int js_storage_init(JSContext *c, JSModuleDef *m)
 {
-	if (!storage_class_id) {
-		JS_NewClassID(&storage_class_id);
-		JS_NewClass(JS_GetRuntime(c), storage_class_id, &storageClass);
-
-		gf_assert(!all_storages);
-		all_storages = gf_list_new();
+	JSRuntime *rt = JS_GetRuntime(c);
+	if (!JS_IsRegisteredClass(rt, storage_class_id)) {
+		GF_NewClassID(&storage_class_id);
+		JS_NewClass(rt, storage_class_id, &storageClass);
 	}
+	//not guarded by the class registration: all_storages is process wide
+	if (!all_storages) all_storages = gf_list_new();
 
 	JSValue proto = JS_NewObjectClass(c, storage_class_id);
 	JS_SetPropertyFunctionList(c, proto, storage_funcs, countof(storage_funcs));

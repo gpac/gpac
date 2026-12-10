@@ -223,14 +223,14 @@ Double interleaving_time, split_duration, split_start, dash_duration, dash_subdu
 Bool arg_parse_res, dash_duration_strict, dvbhdemux, keep_sys_tracks, align_cat;
 Bool do_hint, do_save, full_interleave, do_frag, hint_interleave, dump_rtp, regular_iod, remove_sys_tracks, remove_hint, remove_root_od;
 Bool print_sdp, open_edit, dump_cr, force_ocr, encode, do_scene_log, dump_srt, dump_ttxt, do_saf, dump_m2ts, dump_cart, dump_chunk, dump_check_xml, fuzz_chk;
-Bool do_hash, verbose, force_cat, pack_wgt, single_group, clean_groups, dash_live, no_fragments_defaults, single_traf_per_moof, tfdt_per_traf;
+Bool verbose, force_cat, pack_wgt, single_group, clean_groups, dash_live, no_fragments_defaults, single_traf_per_moof, tfdt_per_traf;
 Bool hls_clock, do_mpd_rip, merge_vtt_cues, get_nb_tracks, no_inplace, merge_last_seg, freeze_box_order, no_odf_conf;
 Bool insert_utc, chunk_mode, HintCopy, hint_no_offset, do_bin_xml, frag_real_time, force_co64, live_scene, use_mfra, dump_iod, samplegroups_in_traf;
 Bool mvex_after_traks, daisy_chain_sidx, use_ssix, single_segment, single_file, segment_timeline, has_add_image;
 Bool strict_cues, use_url_template, seg_at_rap, frag_at_rap, memory_frags, keep_utc, has_next_arg, no_cache, no_loop;
 Bool conv_type_from_ext, dump_keep_comp;
 
-u32 stat_level, hint_flags, import_flags, nb_add, nb_cat, crypt_type, agg_samples, nb_sdp_ex, max_ptime, split_size, nb_meta_act;
+u32 do_hash, stat_level, hint_flags, import_flags, nb_add, nb_cat, crypt_type, agg_samples, nb_sdp_ex, max_ptime, split_size, nb_meta_act;
 u32 nb_track_act, rtp_rate, major_brand, nb_alt_brand_add, nb_alt_brand_rem, old_interleave, minor_version, conv_type, nb_tsel_acts;
 u32 program_number, time_shift_depth, initial_moof_sn, dump_std, import_subtitle, dump_saps_mode, force_new, compress_moov;
 u32 track_dump_type, dump_isom, dump_timestamps, dump_nal_type, do_flat, print_info;
@@ -284,7 +284,7 @@ static void init_global_vars()
 	dash_duration_strict = dvbhdemux = keep_sys_tracks = do_hint = do_save = full_interleave = do_frag = hint_interleave = GF_FALSE;
 	dump_rtp = regular_iod = remove_sys_tracks = remove_hint = remove_root_od = print_sdp = open_edit = GF_FALSE;
 	dump_cr = force_ocr = encode = do_scene_log = dump_srt = dump_ttxt = do_saf = dump_m2ts = dump_cart = dump_chunk = GF_FALSE;
-	dump_check_xml = do_hash = verbose = force_cat = pack_wgt = single_group = clean_groups = dash_live = no_fragments_defaults = fuzz_chk = GF_FALSE;
+	dump_check_xml = verbose = force_cat = pack_wgt = single_group = clean_groups = dash_live = no_fragments_defaults = fuzz_chk = GF_FALSE;
 	single_traf_per_moof = tfdt_per_traf = hls_clock = do_mpd_rip = merge_vtt_cues = get_nb_tracks = GF_FALSE;
 	no_inplace = merge_last_seg = freeze_box_order = no_odf_conf = GF_FALSE;
 	insert_utc = chunk_mode = HintCopy = hint_no_offset = do_bin_xml = frag_real_time = force_co64 = live_scene = GF_FALSE;
@@ -297,7 +297,7 @@ static void init_global_vars()
 	align_cat=GF_TRUE;
 
 	//u32
-	arg_parse_res = nb_mpd_base_urls = nb_dash_inputs = help_flags = 0;
+	do_hash = arg_parse_res = nb_mpd_base_urls = nb_dash_inputs = help_flags = 0;
 	stat_level = hint_flags = import_flags = nb_add = nb_cat = crypt_type = 0;
 	agg_samples = nb_sdp_ex = max_ptime = split_size = nb_meta_act = nb_track_act = 0;
 	rtp_rate = major_brand = nb_alt_brand_add = nb_alt_brand_rem = old_interleave = minor_version = 0;
@@ -1356,7 +1356,8 @@ MP4BoxArg m4b_dump_args[] =
  	MP4BOX_ARG("nstat", "generate node/field statistics for scene", GF_ARG_BOOL, 0, &stat_level, 1, 0),
  	MP4BOX_ARG("nstats", "generate node/field statistics per Access Unit", GF_ARG_BOOL, 0, &stat_level, 2, 0),
  	MP4BOX_ARG("nstatx", "generate node/field statistics for scene after each AU", GF_ARG_BOOL, 0, &stat_level, 3, 0),
- 	MP4BOX_ARG("hash", "generate SHA-1 Hash of the input file", GF_ARG_BOOL, 0, &do_hash, 0, 0),
+ 	MP4BOX_ARG("hash", "generate SHA-1 Hash of the input file", GF_ARG_BOOL, 0, &do_hash, 1, 0),
+ 	MP4BOX_ARG("hashx", "generate SHA-1 Hash of the input file according to OMA (P)DCF", GF_ARG_BOOL, 0, &do_hash, 2, 0),
  	MP4BOX_ARG("comp", "replace with compressed version all top level box types given as parameter, formatted as `orig_4cc_1=comp_4cc_1[,orig_4cc_2=comp_4cc_2]`", GF_ARG_STRING, 0, parse_comp_box, 0, ARG_IS_FUN),
  	MP4BOX_ARG("topcount", "print to stdout the number of top-level boxes matching box types given as parameter, formatted as `4cc_1,4cc_2N`", GF_ARG_STRING, 0, parse_comp_box, 2, ARG_IS_FUN),
  	MP4BOX_ARG("topsize", "print to stdout the number of bytes of top-level boxes matching types given as parameter, formatted as `4cc_1,4cc_2N` or `all` for all boxes", GF_ARG_STRING, 0, parse_comp_box, 1, ARG_IS_FUN),
@@ -3293,7 +3294,8 @@ u32 parse_gendoc(char *name, u32 opt)
 	//gen MD
 	if (!opt) {
 		help_flags = GF_PRINTARG_MD | GF_PRINTARG_IS_APP;
-		helpout = gf_fopen("mp4box-gen-opts.md", "w");
+		Bool test_mode = gf_sys_is_test_mode();
+		helpout = test_mode ? stdout : gf_fopen("mp4box-gen-opts.md", "w");
 
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		fprintf(helpout, "# Syntax\n");
@@ -3309,50 +3311,51 @@ u32 parse_gendoc(char *name, u32 opt)
 			gf_sys_print_arg(helpout, help_flags, g_arg, "mp4box-general");
 		}
 
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-import-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-import-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintImportUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-dash-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-dash-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintDASHUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-dump-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-dump-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintExtractUsage();
 		PrintDumpUsage();
 		PrintSplitUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-meta-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-meta-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintMetaUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
 
-		helpout = gf_fopen("mp4box-scene-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-scene-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintEncodeUsage();
 #if !defined(GPAC_DISABLE_STREAMING) && !defined(GPAC_DISABLE_SENG)
 		PrintLiveUsage();
 #endif
 		PrintSWFUsage();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 
-		helpout = gf_fopen("mp4box-other-opts.md", "w");
+		helpout = test_mode ? stdout : gf_fopen("mp4box-other-opts.md", "w");
 		fprintf(helpout, DOC_AUTOGEN_WARNING);
 		PrintHintUsage();
 		PrintTags();
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 	}
 	//gen man
 	else {
 		help_flags = GF_PRINTARG_MAN;
-		helpout = gf_fopen("mp4box.1", "w");
+		Bool test_mode = gf_sys_is_test_mode();
+		helpout = test_mode ? stdout : gf_fopen("mp4box.1", "w");
 
 
 		fprintf(helpout, ".TH MP4Box 1 2019 MP4Box GPAC\n");
@@ -3382,7 +3385,7 @@ u32 parse_gendoc(char *name, u32 opt)
 		".SH SEE ALSO\n"
 		".LP\ngpac(1)\n", GPAC_VERSION, gf_gpac_copyright());
 
-		gf_fclose(helpout);
+		if (!test_mode) gf_fclose(helpout);
 	}
 	return 1;
 }
@@ -4315,11 +4318,15 @@ static GF_Err do_compress_top_boxes(char *inName, char *outName)
 	return GF_OK;
 }
 
-static GF_Err hash_file(char *name, u32 dump_std)
+static GF_Err hash_file(char *name, u32 dump_std, Bool oma_hash)
 {
 	u32 i;
 	u8 hash[20];
-	GF_Err e = gf_media_get_file_hash(name, hash);
+	GF_Err e;
+	if (oma_hash)
+		e = gf_media_get_file_hash(name, hash);
+	else
+		e = gf_sha1_file(name, hash);
 	if (e) return e;
 	if (dump_std==2) {
 		gf_fwrite(hash, 20, stdout);
@@ -4406,15 +4413,20 @@ static u32 convert_mpd()
 	Bool remote = GF_FALSE;
 	GF_MPD *mpd;
 	char *mpd_base_url = NULL;
+	//make the temp file name unique, use pid
+	char szM3u8File[64];
+	snprintf(szM3u8File, sizeof(szM3u8File), "tmp_main_%u.m3u8", gf_sys_get_process_id());
 	if (!strnicmp(inName, "http://", 7) || !strnicmp(inName, "https://", 8)) {
 #ifndef GPAC_DISABLE_NETWORK
-		e = gf_dm_wget(inName, "tmp_main.m3u8", 0, 0, &mpd_base_url);
+		e = gf_dm_wget(inName, szM3u8File, 0, 0, &mpd_base_url);
 #else
 		e = GF_NOT_SUPPORTED;
 #endif
 		if (e != GF_OK) {
 			M4_LOG(GF_LOG_ERROR, ("Cannot retrieve M3U8 (%s): %s\n", inName, gf_error_to_string(e)));
 			if (mpd_base_url) gf_free(mpd_base_url);
+			//wget may have created the file before failing, remove it
+			gf_file_delete(szM3u8File);
 			return mp4box_cleanup(1);
 		}
 		remote = GF_TRUE;
@@ -4446,7 +4458,7 @@ static u32 convert_mpd()
 		M4_LOG(GF_LOG_ERROR, ("[DASH] Error: MPD creation problem %s\n", gf_error_to_string(e)));
 		mp4box_cleanup(1);
 	}
-	FILE *f = gf_fopen(remote ? "tmp_main.m3u8" : inName, "r");
+	FILE *f = gf_fopen(remote ? szM3u8File : inName, "r");
 	u32 manif_type = 0;
 	if (f) {
 		char szDATA[1000];
@@ -4463,11 +4475,20 @@ static u32 convert_mpd()
 	}
 
 	if (manif_type==1) {
-		e = gf_m3u8_to_mpd(remote ? "tmp_main.m3u8" : inName, mpd_base_url ? mpd_base_url : inName, outfile, 0, "video/mp2t", GF_TRUE, use_url_template, segment_timeline, NULL, mpd, GF_TRUE, GF_TRUE);
+		e = gf_m3u8_to_mpd(remote ? szM3u8File : inName, mpd_base_url ? mpd_base_url : inName, outfile, 0, "video/mp2t", GF_TRUE, use_url_template, segment_timeline, NULL, mpd, GF_TRUE, GF_TRUE);
 	} else if (manif_type==2) {
-		e = gf_mpd_smooth_to_mpd(remote ? "tmp_main.m3u8" : inName, mpd, mpd_base_url ? mpd_base_url : inName);
+		e = gf_mpd_smooth_to_mpd(remote ? szM3u8File : inName, mpd, mpd_base_url ? mpd_base_url : inName);
 	} else {
 		e = GF_NOT_SUPPORTED;
+	}
+	//the manifest was read from a per-process temp file: the mpd id must reflect the
+	//input resource, not the temp name, else the output changes from one run to the next
+	if (remote && mpd) {
+		const char *sep = gf_file_basename(inName);
+		if (sep) {
+			gf_free(mpd->ID);
+			mpd->ID = gf_strdup(sep);
+		}
 	}
 	if (!e)
 		gf_mpd_write_file(mpd, outfile);
@@ -4478,7 +4499,7 @@ static u32 convert_mpd()
 		gf_free(mpd_base_url);
 
 	if (remote) {
-		gf_file_delete("tmp_main.m3u8");
+		gf_file_delete(szM3u8File);
 	}
 	if (e != GF_OK) {
 		M4_LOG(GF_LOG_ERROR, ("Error converting %s (%s) to MPD (%s): %s\n", (manif_type==1) ? "HLS" : "Smooth",  inName, outfile, gf_error_to_string(e)));
@@ -6265,10 +6286,6 @@ int mp4box_main(int argc, char **argv)
 
 	/*init libgpac*/
 	gf_sys_init(mem_track, gpac_profile);
-#ifdef GPAC_CONFIG_ANDROID
-	//prevent destruction of JSRT until we unload the JNI gpac wrapper (see applications/gpac_android/src/main/jni/gpac_jni.cpp)
-	gf_opts_set_key("temp", "static-jsrt", "true");
-#endif
 
 	if (argc < 2) {
 		M4_LOG(GF_LOG_ERROR, ("Not enough arguments - check usage with -h\n"));
@@ -6639,7 +6656,7 @@ int mp4box_main(int argc, char **argv)
 				} else if (do_bin_xml) {
 					xml_bs_to_bin(inName, outName, dump_std);
 				} else if (do_hash) {
-					hash_file(inName, dump_std);
+					hash_file(inName, dump_std, (do_hash==2) ? GF_TRUE : GF_FALSE);
 				} else if (print_info) {
 #ifndef GPAC_DISABLE_MEDIA_IMPORT
 					e = convert_file_info(inName, &info_track_id);
@@ -6795,7 +6812,7 @@ int mp4box_main(int argc, char **argv)
 	if (dump_tkid) dump_isom_saps(file, dump_tkid, dump_saps_mode, dump_std ? NULL : (outName ? outName : outfile), outName ? GF_TRUE : GF_FALSE);
 
 	if (do_hash) {
-		e = hash_file(inName, dump_std);
+		e = hash_file(inName, dump_std, (do_hash==2) ? GF_TRUE : GF_FALSE);
 		if (e) goto err_exit;
 	}
 	if (do_bin_xml) {
@@ -6916,7 +6933,12 @@ int mp4box_main(int argc, char **argv)
 				gf_strcpy(outfile, tmp_dir);
 				if (!strchr("\\/", tmp_dir[strlen(tmp_dir)-1])) gf_strcat(outfile, "/");
 			}
-			if (!pack_file) gf_strcat(outfile, "out_");
+			//make the temp file name unique, use pid
+			if (!pack_file) {
+				char szPid[32];
+				snprintf(szPid, sizeof(szPid), "out_%u_", gf_sys_get_process_id());
+				gf_strcat(outfile, szPid);
+			}
 			gf_strcat(outfile, rel_name ? rel_name + 1 : inName);
 
 			if (pack_file) {

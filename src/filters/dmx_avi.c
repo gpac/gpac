@@ -578,7 +578,7 @@ restart:
 		if (st->seek_to_ts && size) {
 			if (st->seek_to_ts > st->audio_ts) {
 				st->aud_frame ++;
-				if (st->audio_bps) {
+				if (st->audio_bps && st->nb_channels) {
 					u32 nb_samples = (8*size) / (st->audio_bps * st->nb_channels);
 					st->audio_ts += nb_samples;
 				} else if (st->is_aac) {

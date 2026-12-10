@@ -444,10 +444,10 @@ Bool SDP_IsDynamicPayload(GF_SDPMedia *media, char *payt)
 {
 	u32 i;
 	GF_RTPMap *map;
-	char buf[10];
+	char buf[11]; /* u32 decimal digits and terminating NUL */
 	i=0;
 	while ((map = (GF_RTPMap*)gf_list_enum(media->RTPMaps, &i))) {
-		sprintf(buf, "%d", map->PayloadType);
+		snprintf(buf, sizeof(buf), "%u", map->PayloadType);
 		if (!strcmp(payt, buf)) return GF_TRUE;
 	}
 	return GF_FALSE;

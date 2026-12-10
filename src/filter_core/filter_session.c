@@ -2735,10 +2735,12 @@ GF_Err gf_fs_run(GF_FilterSession *fsess)
 	}
 
 #ifndef GPAC_DISABLE_THREADS
+	void gf_sleep_unscaled(u32 ms);
 	//blocking mode, wait for all threads to be done
 	u32 nb_retry = 30000;
 	while (nb_threads+1 != fsess->nb_threads_stopped) {
-		gf_sleep(1);
+		//do not use gf_sleep in case -clock-speed is set !
+		gf_sleep_unscaled(1);
 		nb_retry--;
 		if (!nb_retry) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_SCHEDULER, ("Failed to wait for all threads to die in 30s - aborting\n"));
@@ -3687,6 +3689,12 @@ GF_Filter *gf_fs_load_source_dest_internal(GF_FilterSession *fsess, const char *
 		return NULL;
 	}
 	if (err) *err = GF_OK;
+
+	if (parent_url && ((url[0] =='#') || (url[0] =='?'))) {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_FILTER, ("Trying to load a fragment/cgi param \"%s\" with no URL, forbidden\n", url));
+		if (err) *err = GF_BAD_PARAM;
+		return NULL;
+	}
 
 	szForceExt[0] = 0;
 	mime_type = NULL;

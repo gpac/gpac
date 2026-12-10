@@ -902,7 +902,18 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 	if (!f) return GF_FALSE;
 
 	while (f) {
+		szURL[0] = 0;
 		char *l = gf_fgets(szURL, GF_MAX_PATH, f);
+		if (l) {
+			u32 skip = 0;
+			while (1) {
+				char *sep = strchr(" \r\t", szURL[skip]);
+				if (!sep) break;
+				skip++;
+			}
+			if (skip)
+				memmove(szURL, szURL+skip, (u32) strlen(szURL)+1-skip);
+		}
 		if (!l || (gf_feof(f) && !szURL[0]) ) {
 			if (ctx->floop != 0) {
 				gf_fseek(f, 0, SEEK_SET);

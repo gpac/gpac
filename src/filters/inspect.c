@@ -3034,6 +3034,7 @@ static void inspect_dump_packet_fmt(GF_Filter *filter, GF_InspectCtx *ctx, FILE 
 
 		if (!pck) {
 			if (!strcmp(key, "lf") || !strcmp(key, "n")) inspect_printf(dump, "\n" );
+			else if (!strcmp(key, "sp")) inspect_printf(dump, " " );
 			else if (!strcmp(key, "t")) inspect_printf(dump, "\t" );
 			else if (!strncmp(key, "pid.", 4)) inspect_printf(dump, "%s", key+4);
 			else inspect_printf(dump, "%s", key);
@@ -3115,6 +3116,7 @@ static void inspect_dump_packet_fmt(GF_Filter *filter, GF_InspectCtx *ctx, FILE 
 		else if (!strcmp(key, "csize")) inspect_printf(dump, "%d", pctx->csize);
 		else if (!strcmp(key, "crc")) inspect_printf(dump, "0x%08X", gf_crc_32(data, size) );
 		else if (!strcmp(key, "lf") || !strcmp(key, "n")) inspect_printf(dump, "\n" );
+		else if (!strcmp(key, "sp")) inspect_printf(dump, " " );
 		else if (!strcmp(key, "t")) inspect_printf(dump, "\t" );
 		else if (!strcmp(key, "data")) {
 			u32 i;
@@ -3492,6 +3494,7 @@ static void inspect_dump_boxes(GF_InspectCtx *ctx, PidCtx *pctx, const u8 *data,
 			GF_Box *a = NULL;
 			e = gf_isom_box_parse(&a, bs);
 			if (e) {
+				if (a) gf_isom_box_del(a);
 				GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[Inspect] Event Track: error while parsing data boxes\n"));
 				break; //don't parse any further
 			}
@@ -5893,6 +5896,7 @@ const GF_FilterRegister InspectRegister = {
 	"- crc: 32 bit CRC of packet\n"
 	"- lf or n: insert new line\n"
 	"- t: insert tab\n"
+	"- sp: insert space\n"
 	"- data: hex dump of packet (__big output!__) or as string if legal UTF-8\n"
 	"- lp: leading picture flag\n"
 	"- depo: depends on other packet flag\n"

@@ -243,27 +243,33 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
 		s32 size = gf_bs_read_u32(bs);
 		u32 type = gf_bs_read_u32(bs);
 		u32 pos = (u32) gf_bs_get_position(bs);
+		if ((size<8) || (size - 8>gf_bs_available(bs))) {
+			*out_err = GF_NON_COMPLIANT_BITSTREAM;
+			goto exit;
+		}
 
 		if (type==GF_4CC('c','m','p','d')) {
-			s32 bsize = (u32) size - 8;
-
+			s32 bsize = (u32) size - 12;
 			uncv->nb_comp_defs = gf_bs_read_u32(bs);
-			bsize -= 4 + uncv->nb_comp_defs * 2;
-			if (bsize<0) {
+			if (!uncv->nb_comp_defs || has_cmpd
+				|| (bsize<0) || (bsize>gf_bs_available(bs))
+				|| (uncv->nb_comp_defs > bsize / 2)
+			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
 			uncv->comp_defs = gf_malloc(sizeof(UNCVComponentDefinition) * uncv->nb_comp_defs);
-			memset(uncv->comp_defs, 0, sizeof(UNCVComponentDefinition) * uncv->nb_comp_defs);
 			if (!uncv->comp_defs) {
 				*out_err = GF_OUT_OF_MEM;
 				goto exit;
 			}
+			memset(uncv->comp_defs, 0, sizeof(UNCVComponentDefinition) * uncv->nb_comp_defs);
 			for (i=0; i<uncv->nb_comp_defs; i++) {
 				uncv->comp_defs[i].type = gf_bs_read_u16(bs);
 				if (uncv->comp_defs[i].type>=0x8000) {
 					uncv->comp_defs[i].uri = gf_bs_read_utf8(bs);
 				}
+				if (gf_bs_is_overflow(bs)) break;
 			}
 			has_cmpd=1;
 		} else if (type==GF_4CC('u','n','c','C')) {
@@ -279,11 +285,15 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
 			}
 
 			uncv->nb_comps = gf_bs_read_u32(bs);
-			bsize -= 12 + uncv->nb_comps * 5 + 24;
-			if (bsize < 0) {
+			bsize -= 12 + 24;
+			if (has_uncc || (bsize < 0)
+				|| (bsize>gf_bs_available(bs))
+				|| (uncv->nb_comps > bsize / 5)
+			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
+			bsize -= uncv->nb_comps * 5;
 			uncv->comps = gf_malloc(sizeof(UNCVComponentInfo) * uncv->nb_comps);
 			if (!uncv->comps) {
 				*out_err = GF_OUT_OF_MEM;
@@ -325,18 +335,22 @@ uncc_done:
 
 			gf_bs_read_int(bs, 24);
 			cpal_count = gf_bs_read_u16(bs);
-			bsize -= 6 + cpal_count*6 + 4;
-			if (bsize<0) {
+			bsize -= 6 + 4;
+			if ((bsize<0) || uncv->palette
+				|| (bsize>gf_bs_available(bs))
+				|| (cpal_count> bsize / 6)
+			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
+			bsize -= cpal_count*6;
+
 			GF_SAFEALLOC(uncv->palette, UNCVPalette);
 			if (!uncv->palette) {
 				*out_err = GF_OUT_OF_MEM;
 				goto exit;
 			}
 			uncv->palette->nb_comps = cpal_count;
-
 			uncv->palette->comps = gf_malloc(sizeof(UNCVComponentInfo)*uncv->palette->nb_comps);
 			if (!uncv->palette->comps) {
 				*out_err = GF_OUT_OF_MEM;
@@ -355,11 +369,11 @@ uncc_done:
 				while (bit_size%8) bit_size++;
 			}
 			uncv->palette->nb_values = gf_bs_read_u32(bs);
-			bsize -= uncv->palette->nb_values * bit_size/8;
-			if (bsize<0) {
+			if (!bit_size || (uncv->palette->nb_values > bsize / (bit_size/8))) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
+			bsize -= uncv->palette->nb_values * bit_size/8;
 
 			uncv->palette->values = gf_malloc(sizeof(u8) * uncv->palette->nb_values * uncv->palette->nb_comps);
 			if (!uncv->palette->values) {
@@ -377,7 +391,7 @@ uncc_done:
 		} else if (type==GF_4CC('c','p','a','t')) {
 			s32 bsize = (u32) size-8;
 			u8 version = gf_bs_read_u8(bs);
-			if (version) {
+			if (version || uncv->fa_width || uncv->fa_height) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
@@ -385,11 +399,14 @@ uncc_done:
 			gf_bs_read_int(bs, 24);
 			uncv->fa_width = gf_bs_read_u16(bs);
 			uncv->fa_height = gf_bs_read_u16(bs);
-			bsize -= 8 + (uncv->fa_width * uncv->fa_height * 8);
-			if (bsize<0) {
+			bsize -= 8;
+			if ((bsize<0) || (bsize>gf_bs_available(bs))
+				|| ((u64)uncv->fa_width * (u64)uncv->fa_height > (u64)bsize / 8)
+			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
+			bsize -= (uncv->fa_width * uncv->fa_height * 8);
 			uncv->fa_map = gf_malloc(sizeof(u16)*uncv->fa_width * uncv->fa_height);
 			if (!uncv->fa_map) {
 				*out_err = GF_OUT_OF_MEM;
@@ -411,6 +428,7 @@ uncc_done:
 			gf_bs_skip_bytes(bs, size-pos);
 	}
 	gf_bs_del(bs);
+	bs = NULL;
 
 	if (!has_cmpd) {
 		*out_err = GF_NON_COMPLIANT_BITSTREAM;
@@ -497,6 +515,7 @@ uncc_done:
 	}
 
 exit:
+	if (bs) gf_bs_del(bs);
 	if (*out_err) {
 		uncv_del(uncv);
 		uncv = NULL;

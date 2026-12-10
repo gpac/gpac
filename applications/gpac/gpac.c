@@ -438,28 +438,28 @@ void gpac_em_sig_handler(int type)
 #endif
 
 //all vars valid for all loops (-sloop)
-static Bool alias_is_play = GF_FALSE;
-static u32 nb_filters = 0;
-static GF_List *links_directive=NULL;
-static GF_List *loaded_filters=NULL;
-static char *view_conn_for_filter = NULL;
-static GF_SysArgMode argmode = GF_ARGMODE_BASE;
-static u32 sflags=0;
-static Bool override_seps=GF_FALSE;
+static Bool alias_is_play;
+static u32 nb_filters;
+static GF_List *links_directive;
+static GF_List *loaded_filters;
+static char *view_conn_for_filter;
+static GF_SysArgMode argmode;
+static u32 sflags;
+static Bool override_seps;
 static int argc;
 static char **argv;
-static Bool view_filter_conn = GF_FALSE;
-static Bool dump_codecs = GF_FALSE;
-static Bool dump_formats = GF_FALSE;
-static Bool dump_proto_schemes = GF_FALSE;
-static Bool write_profile=GF_FALSE;
-static Bool write_core_opts=GF_FALSE;
-static Bool write_extensions=GF_FALSE;
-static GF_List *session_js=NULL;
-static Bool has_xopt = GF_FALSE;
-static Bool nothing_to_do = GF_TRUE;
+static Bool view_filter_conn;
+static Bool dump_codecs;
+static Bool dump_formats;
+static Bool dump_proto_schemes;
+static Bool write_profile;
+static Bool write_core_opts;
+static Bool write_extensions;
+static GF_List *session_js;
+static Bool has_xopt;
+static Bool nothing_to_do;
 #ifdef GPAC_DEFER_MODE
-static Bool defer_mode = GF_FALSE;
+static Bool defer_mode;
 #endif
 
 #ifndef GPAC_DISABLE_NETWORK
@@ -588,11 +588,6 @@ int gpac_main(int _argc, char **_argv)
 	}
 
 	gf_sys_init(mem_track, profile);
-
-#ifdef GPAC_CONFIG_ANDROID
-	//prevent destruction of JSRT until we unload the JNI gpac wrapper (see applications/gpac_android/src/main/jni/gpac_jni.cpp)
-	gf_opts_set_key("temp", "static-jsrt", "true");
-#endif
 
 	if (do_creds) {
 		gf_sys_set_args(argc, (const char **)argv);
@@ -726,8 +721,7 @@ int gpac_main(int _argc, char **_argv)
 				}
 				gpac_exit(0);
 			} else if (!strncmp(argv[i+1], "props.", 6)) {
-				check_prop_def(argv[i+1] + 6);
-				gpac_exit(0);
+				gpac_exit(check_prop_def(argv[i+1] + 6));
 			} else if (!strcmp(argv[i+1], "colors")) {
 				dump_all_colors();
 				gpac_exit(0);
@@ -823,19 +817,20 @@ int gpac_main(int _argc, char **_argv)
 		}
 		else if (!strcmp(arg, "-genmd") || !strcmp(arg, "-genman")) {
 			argmode = GF_ARGMODE_ALL;
+			Bool test_mode = gf_sys_is_test_mode();
 			if (!strcmp(arg, "-genmd")) {
 				gf_opts_set_key("temp", "gendoc", "yes");
 				gen_doc = 1;
 				help_flags = GF_PRINTARG_MD;
-				helpout = gf_fopen("gpac_general.md", "w");
+				helpout = test_mode ? stdout : gf_fopen("gpac_general.md", "w");
 				fprintf(helpout, "%s", auto_gen_md_warning);
 				fprintf(helpout, "# General Usage of gpac\n");
 			} else {
 				gf_opts_set_key("temp", "gendoc", "yes");
 				gen_doc = 2;
 				help_flags = GF_PRINTARG_MAN;
-				helpout = gf_fopen("gpac.1", "w");
-	 			fprintf(helpout, ".TH gpac 1 2019 gpac GPAC\n");
+				helpout = test_mode ? stdout : gf_fopen("gpac.1", "w");
+				fprintf(helpout, ".TH gpac 1 2019 gpac GPAC\n");
 				fprintf(helpout, ".\n.SH NAME\n.LP\ngpac \\- GPAC command-line filter session manager\n"
 				".SH SYNOPSIS\n.LP\n.B gpac\n"
 				".RI [options] FILTER [LINK] FILTER [...]\n.br\n.\n");
@@ -855,31 +850,31 @@ int gpac_main(int _argc, char **_argv)
 			gpac_defer_help();
 #endif
 			if (gen_doc==1) {
-				gf_fclose(helpout);
-				helpout = gf_fopen("core_config.md", "w");
+				if (!test_mode) gf_fclose(helpout);
+				helpout = test_mode ? stdout : gf_fopen("core_config.md", "w");
 				fprintf(helpout, "%s", auto_gen_md_warning);
 			}
 			gpac_config_help();
 
 			if (gen_doc==1) {
-				gf_fclose(helpout);
-				helpout = gf_fopen("core_options.md", "w");
+				if (!test_mode) gf_fclose(helpout);
+				helpout = test_mode ? stdout : gf_fopen("core_options.md", "w");
 				fprintf(helpout, "%s", auto_gen_md_warning);
 				fprintf(helpout, "# GPAC Core Options\n");
 			}
 			gpac_core_help(argmode, GF_FALSE);
 
 			if (gen_doc==1) {
-				gf_fclose(helpout);
-				helpout = gf_fopen("core_logs.md", "w");
+				if (!test_mode) gf_fclose(helpout);
+				helpout = test_mode ? stdout : gf_fopen("core_logs.md", "w");
 				fprintf(helpout, "%s", auto_gen_md_warning);
 				fprintf(helpout, "# GPAC Log System\n");
 			}
 			gpac_core_help(argmode, GF_TRUE);
 
 			if (gen_doc==1) {
-				gf_fclose(helpout);
-				helpout = gf_fopen("filters_general.md", "w");
+				if (!test_mode) gf_fclose(helpout);
+				helpout = test_mode ? stdout : gf_fopen("filters_general.md", "w");
 				fprintf(helpout, "%s", auto_gen_md_warning);
 			}
 #ifndef GPAC_DISABLE_DOC
@@ -887,8 +882,8 @@ int gpac_main(int _argc, char **_argv)
 #endif
 
 			if (gen_doc==1) {
-				gf_fclose(helpout);
-				helpout = gf_fopen("filters_properties.md", "w");
+				if (!test_mode) gf_fclose(helpout);
+				helpout = test_mode ? stdout : gf_fopen("filters_properties.md", "w");
 				fprintf(helpout, "%s", auto_gen_md_warning);
 			}
 			gf_sys_format_help(helpout, help_flags, "# GPAC Built-in properties\n");
@@ -903,11 +898,11 @@ int gpac_main(int _argc, char **_argv)
 				".br\nCopyright: %s\n.br\n"
 				".SH SEE ALSO\n"
 				".LP\ngpac-filters(1),MP4Box(1)\n", GPAC_VERSION, gf_gpac_copyright());
-				gf_fclose(helpout);
+				if (!test_mode) gf_fclose(helpout);
 
-				helpout = gf_fopen("gpac-filters.1", "w");
+				helpout = test_mode ? stdout : gf_fopen("gpac-filters.1", "w");
 	 			fprintf(helpout, ".TH gpac 1 2019 gpac GPAC\n");
-				fprintf(helpout, ".\n.SH NAME\n.LP\ngpac \\- GPAC command-line filter session manager\n"
+	 			fprintf(helpout, ".\n.SH NAME\n.LP\ngpac \\- GPAC command-line filter session manager\n"
 				".SH SYNOPSIS\n.LP\n.B gpac\n"
 				".RI [options] FILTER [LINK] FILTER [...]\n.br\n.\n"
 				".SH DESCRIPTION\n.LP"
@@ -3470,7 +3465,6 @@ static u32 gpac_unit_tests(GF_MemTrackerType mem_track)
 	gf_prompt_get_char();
 	gf_read_line_input(utf8_buf, 7, 1);
 
-	gf_net_set_ntp_shift(-1000);
 	gf_net_get_ntp_diff_ms(gf_net_get_ntp_ts() );
 	gf_net_get_timezone();
 	gf_net_get_utc_ts(70, 1, 0, 0, 0, 0);

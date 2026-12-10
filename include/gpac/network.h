@@ -304,14 +304,6 @@ void gf_net_get_ntp(u32 *sec, u32 *frac);
 u64 gf_net_get_ntp_ms();
 
 /*!
-\brief offsets NTP time by a given amount of seconds
-
-Offsets NTP time of the system by a given amount of seconds in the future or the past (default value is 0).
-\param sec seconds to add or remove to the system NTP
- */
-void gf_net_set_ntp_shift(s32 sec);
-
-/*!
 \brief gets NTP time
 
 Gets NTP (Network Time Protocol) timestamp (high 32 bit is seconds, low 32 bit is fraction)

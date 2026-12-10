@@ -433,7 +433,7 @@ typedef struct
 
 	//id3 sequence
 	u32 id3_id_sequence;
-	const GF_PropertyValue *last_id3_processed;
+	u32 last_id3_crc;
 
 	//SCTE-35 events, ordered by presentation time
 	GF_List *scte35_pending_events;
@@ -4853,6 +4853,10 @@ static GF_Err mp4_mux_cenc_update(GF_MP4MuxCtx *ctx, TrackWriter *tkw, GF_Filter
 			tkw->has_seig = GF_TRUE;
 		}
 	} else {
+		if (!tkw->cenc_ki || !tkw->cenc_ki->value.data.ptr) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Missing or invalid CENC key info for encrypted sample\n"));
+			return GF_NON_COMPLIANT_BITSTREAM;
+		}
 
 		e = GF_OK;
 		//multikey ALWAYS uses seig
@@ -6317,8 +6321,8 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 
 		pck = gf_filter_pid_get_packet(tkw->ipid);
 		if (!pck) {
-			//eos (whether real or flush event), continue setup
-			if (gf_filter_pid_is_eos(tkw->ipid)) {
+			//do not setup the movie on a flush EOS - doing so could risk setting up a movie fragments with wrong defaults
+			if (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) {
 				if (tkw->dgl_copy) {
 					gf_filter_pck_discard(tkw->dgl_copy);
 					tkw->dgl_copy = NULL;
@@ -6363,6 +6367,9 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 			traf_inherit_base_id = tkw->track_id;
 #endif
 	}
+	//box patches freeze the moov order so set the order before applying the patches!
+	ctx->file->moov->mvex_after_traks = ctx->mvex;
+
 	//good to go, finalize for fragments
 	for (i=0; i<count; i++) {
 		u32 def_pck_dur;
@@ -7214,13 +7221,14 @@ static GF_Err mp4_mux_process_fragmented(GF_MP4MuxCtx *ctx)
 			//"id3" packet properties to be pushed at fragment-level 'emsg' box
 			const GF_PropertyValue *id3 = gf_filter_pck_get_property_str(pck, "id3");
 			if (id3 && (id3->type == GF_PROP_DATA) && id3->value.ptr) {
-				if (id3 != ctx->last_id3_processed) {
+				u32 id3_crc = gf_crc_32(id3->value.data.ptr, id3->value.data.size);
+				if (id3_crc != ctx->last_id3_crc) {
 					e = mp4_process_id3(ctx->file->moof, id3, ctx->id3_id_sequence);
 					if (e) return e;
 					ctx->id3_id_sequence = ctx->id3_id_sequence + 1;
 				}
 
-				ctx->last_id3_processed = id3;
+				ctx->last_id3_crc = id3_crc;
 			}
 
 			if (ctx->scte35 == SCTE35_INBAND || ctx->scte35 == SCTE35_ALL) {

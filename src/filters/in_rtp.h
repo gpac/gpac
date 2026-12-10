@@ -177,6 +177,8 @@ struct _rtsp_session
 GF_RTPInRTSP *rtpin_rtsp_new(GF_RTPIn *rtp, char *session_control);
 /*disconnects and destroy RTSP session handler - if immediate_shutdown do not wait for response*/
 void rtpin_rtsp_del(GF_RTPInRTSP *sess);
+/*sets the header strings to NULL in command, used for queued commands before free*/
+void rtpin_rtsp_com_clear_static(GF_RTSPCommand *com);
 /*check session by control string*/
 GF_RTPInRTSP *rtpin_rtsp_check(GF_RTPIn *rtp, char *control);
 

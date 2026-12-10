@@ -223,6 +223,10 @@ static GF_Err BM_ParseProtoDelete(GF_BifsDecoder *codec, GF_BitStream *bs, GF_Li
 	} else {
 		flag = gf_bs_read_int(bs, 5);
 		com->del_proto_list_size = gf_bs_read_int(bs, flag);
+		if (com->del_proto_list_size > 0xFFFFFF) {
+			gf_sg_command_del(com);
+			return GF_NON_COMPLIANT_BITSTREAM;
+		}
 		com->del_proto_list = (u32*)gf_realloc(com->del_proto_list, sizeof(u32) * (com->del_proto_list_size));
 		flag = 0;
 		while (flag<com->del_proto_list_size) {

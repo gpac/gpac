@@ -34,7 +34,7 @@
 
 #include <gpac/download.h>
 
-#if !defined(GPAC_DISABLE_NETWORK) || !defined(GPAC_CONFIG_EMSCRIPTEN)
+#if !defined(GPAC_DISABLE_NETWORK)
 
 //socket and SSL context ownership is transfered to the download session object
 GF_DownloadSession *gf_dm_sess_new_server(GF_DownloadManager *dm, GF_Socket *server, void *ssl_ctx, gf_dm_user_io user_io, void *usr_cbk, Bool async, GF_Err *e);
@@ -78,6 +78,9 @@ void gf_ssl_shutdown(void *ssl);
 void *gf_ssl_server_context_new(const char *cert, const char *key, Bool for_quic);
 void gf_ssl_server_context_del(void *ssl_server_ctx);
 Bool gf_ssl_check_cert(void * ssl, const char *server_name);
+#ifndef GPAC_HAS_GNUTLS
+Bool gf_ssl_set_peer_name(void *ssl, const char *server_name);
+#endif
 
 #endif
 
@@ -88,6 +91,9 @@ GF_Err gf_dm_quic_server_new(GF_DownloadManager *dm, void *ssl_ctx, GF_QuicServe
 	Bool (*accept_conn)(void *udta, GF_DownloadSession *sess, const char *address, u32 port),
 	void *udta);
 
+#ifdef GPAC_HAS_NGTCP2
+void gf_dm_quic_server_wait_for_client_close(GF_QuicServer *qs);
+#endif
 void gf_dm_quic_server_del(GF_QuicServer *qs);
 GF_Socket *gf_dm_quic_get_socket(GF_QuicServer *qs);
 GF_Err gf_dm_quic_process(GF_QuicServer *qs);
@@ -97,6 +103,6 @@ void gf_dm_sess_set_callback(GF_DownloadSession *sess, gf_dm_user_io user_io, vo
 s32 gf_dm_quic_next_wake(GF_QuicServer *qs);
 #endif
 
-#endif // GPAC_CONFIG_EMSCRIPTEN || GPAC_DISABLE_NETWORK
+#endif // GPAC_DISABLE_NETWORK
 
 #endif //_DOWNLOADER_EXP_H_

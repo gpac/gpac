@@ -211,9 +211,6 @@ static GF_Err gpac_init_gui(GPAC_JNI *gpac)
 	gf_sc_set_size(gpac->compositor, gpac->last_width, gpac->last_height);
 	gf_fs_set_ui_callback(gpac->fsess, gpac_jni_event_proc, gpac);
 
-	//prevent destruction of JSRT until we unload gpac
-	gf_opts_set_key("temp", "static-jsrt", "true");
-
 	return GF_OK;
 }
 
@@ -321,9 +318,6 @@ static void gpac_uninit(GPAC_JNI *gpac)
 JNIEXPORT void JNICALL gpac_jni_uninit(JNIEnv * env, jobject obj)
 {
 	GET_GPAC_JNI( )
-
-	//final destruction, unload JSRT if any
-	gf_opts_set_key("temp", "static-jsrt", "false");
 
 	gpac_uninit(gpac);
 

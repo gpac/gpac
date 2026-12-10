@@ -1793,12 +1793,13 @@ static void print_filter(const GF_FilterRegister *reg, GF_SysArgMode argmode, GF
 		reg_desc = "No description available";
 	}
 
+	Bool test_mode = gf_sys_is_test_mode();
 	if (gen_doc==1) {
 		char szName[1024];
 		sprintf(szName, "%s.md", reg_name);
 
-		gf_fclose(helpout);
-		helpout = gf_fopen(szName, "w");
+		if (!test_mode) gf_fclose(helpout);
+		helpout = test_mode ? stdout : gf_fopen(szName, "w");
 		fprintf(helpout, "%s", auto_gen_md_warning);
 
 		if (hint_type==GF_FS_CLASS_UNSPECIFIED) {
@@ -2157,6 +2158,8 @@ static Bool jsinfo_dir_enum(void *cbck, char *item_name, char *item_path, GF_Fil
 
 static void patch_mkdocs_yml()
 {
+	if (gf_sys_is_test_mode()) goto cleanup;
+
 	const char *yml_src = "../../mkdocs.yml";
 	if (!gf_file_exists("../../mkdocs.yml")) {
 		yml_src = "mkdocs.yml";
@@ -2218,6 +2221,7 @@ static void patch_mkdocs_yml()
 		gf_free(oyml);
 	}
 
+cleanup:
 	while (gf_list_count(filter_classes)) {
 		FilterCategory *fclass = gf_list_pop_back(filter_classes);
 		while (gf_list_count(fclass->filter_names)) {
@@ -2443,7 +2447,52 @@ Bool print_filters(int argc, char **argv, GF_SysArgMode argmode)
 	return GF_FALSE;
 }
 
-void check_prop_def(char *pname)
+//checks that every property 4CC listed in the file (one per line, optional second token ignored) is a registered built-in property.
+//helper for testsuite/scripts/gpac-units.sh
+static Bool gpac_props_check_list(const char *list_file, FILE *output)
+{
+	Bool res = GF_TRUE;
+	char line[128];
+	FILE *f = fopen(list_file, "rt");
+	if (!f) {
+		fprintf(output, "CANNOT OPEN %s\n", list_file);
+		return GF_FALSE;
+	}
+	while (fgets(line, sizeof(line), f)) {
+		char *p = line;
+		while (*p==' ' || *p=='\t' || *p=='\r' || *p=='\n') p++;
+		if (!*p) continue;
+		size_t len = strlen(p);
+		while (len && (p[len-1]==' ' || p[len-1]=='\t' || p[len-1]=='\r' || p[len-1]=='\n')) p[--len] = 0;
+		if (!len) continue;
+		//a line may optionally carry a kind hint after the 4CC ("PIDI pid")
+		char *sp = strchr(p, ' ');
+		if (sp) *sp = 0;
+		Bool is_4cc = (strlen(p)==4) ? GF_TRUE : GF_FALSE;
+		if (is_4cc) {
+			for (u32 i=0; i<4; i++) {
+				if (!((p[i]>='0' && p[i]<='9') || (p[i]>='A' && p[i]<='Z') || (p[i]>='a' && p[i]<='z'))) {
+					is_4cc = GF_FALSE;
+					break;
+				}
+			}
+		}
+		if (!is_4cc) {
+			fprintf(output, "INVALID %s\n", p);
+			res = GF_FALSE;
+			continue;
+		}
+		u32 p4cc = GF_4CC(p[0], p[1], p[2], p[3]);
+		if (!gf_props_4cc_get_name(p4cc)) {
+			fprintf(output, "UNKNOWN %s\n", p);
+			res = GF_FALSE;
+		}
+	}
+	fclose(f);
+	return res;
+}
+
+GF_Err check_prop_def(char *pname)
 {
 	while (pname && pname[0]) {
 		if (pname[0]=='\n') pname++;
@@ -2470,17 +2519,22 @@ void check_prop_def(char *pname)
 		if (is_p4cc) {
 			u32 p4cc = GF_4CC(pname[0],pname[1],pname[2],pname[3]);
 			const char *name = gf_props_4cc_get_name(p4cc);
-			if (name) return;
+			if (name) return GF_OK;
 			fprintf(stdout, "UNKNOWN '%c','%c','%c','%c'\n", pname[0], pname[1], pname[2], pname[3]);
-			return;
+			return GF_BAD_PARAM;
 		}
 	}
-	if (!strcmp(pname, "check")) {
-		gf_props_sanity_check();
-		return;
+	if (!strncmp(pname, "check", 5)) {
+		//do sanity check first
+		Bool ok = gf_props_sanity_check();
+		//use param as file containing props 4CCs (gpac-unit helper)
+		if (ok && (pname[5] == '='))
+			ok = gpac_props_check_list(pname + 6, stdout);
+		return ok ? GF_OK : GF_BAD_PARAM;
 	}
 
 	fprintf(stdout, "INVALID %s\n", pname);
+	return GF_BAD_PARAM;
 }
 
 void dump_all_props(char *pname)

@@ -257,7 +257,7 @@ GF_Err gf_dm_sess_send_reply(GF_DownloadSession *sess, u32 reply_code, const cha
 	return e;
 }
 
-GF_NOT_EXPORTED void gf_dm_sess_clear_headers(GF_DownloadSession *sess)
+void gf_dm_sess_clear_headers(GF_DownloadSession *sess)
 {
 	while (gf_list_count(sess->headers)) {
 		GF_HTTPHeader *hdr = (GF_HTTPHeader*)gf_list_last(sess->headers);
@@ -1560,6 +1560,8 @@ resetup_socket:
 			if ((sess->flags & GF_NETIO_SESSION_USE_QUIC)
 				&& !(sess->flags & GF_NETIO_SESSION_RETRY_QUIC)
 				&& (sess->dm->h3_mode!=H3_MODE_ONLY)
+				//a rejected server certificate is not a transport failure, do not retry over TCP
+				&& (e != GF_AUTHENTICATION_FAILURE)
 			) {
 				sess->flags &= ~GF_NETIO_SESSION_USE_QUIC;
 				sess->status = GF_NETIO_SETUP;
@@ -3483,7 +3485,8 @@ static GF_Err wait_for_header_and_parse(GF_DownloadSession *sess)
 	} else {
 		gf_fatal_assert( sess->status == GF_NETIO_WAIT_FOR_REPLY );
 		if (!(sess->flags & GF_NETIO_SESSION_NOT_CACHED)) {
-			sess->use_cache_file = sess->dm->disable_cache ? GF_FALSE : GF_TRUE;
+			//no cache entry attached (shared with another process, or cache creation failed): the response cannot be cached
+			sess->use_cache_file = (sess->dm->disable_cache || !sess->cache_entry) ? GF_FALSE : GF_TRUE;
 		}
 	}
 	bytesRead = res = 0;
@@ -4627,6 +4630,7 @@ GF_Err gf_dm_wget_with_cache(GF_DownloadManager * dm, const char *url, const cha
 	if (!dnload) {
 		return GF_BAD_PARAM;
 	}
+	dnload->flags |= GF_NETIO_SESSION_NOT_CACHED;
 	dnload->use_cache_file = GF_FALSE;
 	dnload->force_data_write_callback = GF_TRUE;
 	if (end_range) {
@@ -4643,9 +4647,14 @@ GF_Err gf_dm_wget_with_cache(GF_DownloadManager * dm, const char *url, const cha
 		if (dnload->connect_pending)
 			gf_sleep(100);
 	}
-	if (e==GF_OK)
-		gf_cache_set_content_length(dnload->cache_entry, dnload->total_size);
-	e |= gf_cache_close_write_cache(dnload->cache_entry, dnload, (e == GF_OK) ? GF_TRUE : GF_FALSE);
+	//caching disabled for wget session, and no entry is attached when another process is
+	//already writing the same resource: nothing to flush in these cases, and passing a null
+	//entry would turn a successful download into GF_BAD_PARAM
+	if (dnload->cache_entry) {
+		if (e==GF_OK)
+			gf_cache_set_content_length(dnload->cache_entry, dnload->total_size);
+		e |= gf_cache_close_write_cache(dnload->cache_entry, dnload, (e == GF_OK) ? GF_TRUE : GF_FALSE);
+	}
 	gf_fclose(f);
 
 	if (redirected_url) {

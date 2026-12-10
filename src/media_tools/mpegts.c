@@ -462,8 +462,8 @@ static void gf_m2ts_section_complete(GF_M2TS_Demuxer *ts, GF_M2TS_SectionFilter 
 		}
 
 		if (has_syntax_indicator) {
-			if (sec->length < 4) {
-				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MPEG-2 TS] corrupted section length %d less than CRC \n", sec->length));
+			if (sec->length < 8) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MPEG-2 TS] corrupted section length %d less than minimum long section header+CRC \n", sec->length));
 			} else {
 				/*remove crc32*/
 				sec->length -= 4;
@@ -2065,7 +2065,7 @@ u64 gf_m2ts_get_pts(unsigned char *data)
 	return pts;
 }
 
-GF_NOT_EXPORTED void gf_m2ts_pes_header(GF_M2TS_PES *pes, unsigned char *data, u32 data_size, GF_M2TS_PESHeader *pesh)
+void gf_m2ts_pes_header(GF_M2TS_PES *pes, unsigned char *data, u32 data_size, GF_M2TS_PESHeader *pesh)
 {
 	u32 has_pts, has_dts;
 	u32 len_check;

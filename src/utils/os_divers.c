@@ -66,9 +66,6 @@
 #endif
 
 #define SLEEP_ABS_SELECT		1
-
-static u32 sys_start_time = 0;
-static u64 sys_start_time_hr = 0;
 #endif
 
 
@@ -81,6 +78,50 @@ static u64 sys_start_time_hr = 0;
 #define GPAC_FULL_VERSION       GPAC_VERSION "-rev" GPAC_GIT_REVISION
 
 #define GPAC_COPYRIGHT "(c) 2000-2024 Telecom Paris distributed under LGPL v2.1+ - https://gpac.io"
+
+//Clock speed in percent of nominal - this scales gf_sys_get_clock* and gf_sleep
+#define GF_CLOCK_SPEED_DEFAULT 100
+#define GF_CLOCK_SPEED_MAX 10000
+static u32 clock_speed_pct = GF_CLOCK_SPEED_DEFAULT;
+
+//Raw (unscaled) clock at gf_sys_init
+static u64 clock_anchor_us = 0;
+
+static Bool wall_clock_scaled = GF_FALSE;
+
+static u64 wall_anchor_us = 0;
+
+//Scales a duration in microseconds by clock_speed_pct
+static u64 gf_clock_scale_us(u64 us)
+{
+	u64 q, r;
+	if (clock_speed_pct == GF_CLOCK_SPEED_DEFAULT) return us;
+	q = us / 100;
+	r = us % 100;
+	return q * clock_speed_pct + (r * clock_speed_pct) / 100;
+}
+
+//Unscales a duration in milliseconds by the clock speed
+static u32 gf_clock_unscale_ms(u32 ms)
+{
+	if (clock_speed_pct == GF_CLOCK_SPEED_DEFAULT) return ms;
+	return (u32) (((u64) ms * 100) / clock_speed_pct);
+}
+
+//Raw clock reading, defined per platform below
+static u64 gf_clock_raw_us(void);
+
+GF_EXPORT
+u64 gf_sys_clock_high_res()
+{
+	return gf_clock_scale_us(gf_clock_raw_us() - clock_anchor_us);
+}
+
+GF_EXPORT
+u32 gf_sys_clock()
+{
+	return (u32) (gf_sys_clock_high_res() / 1000);
+}
 
 GF_EXPORT
 const char *gf_gpac_version()
@@ -135,20 +176,11 @@ u32 gf_gpac_abi_micro()
 
 #if !defined(WIN32) && !defined(GPAC_CONFIG_EMSCRIPTEN)
 
-GF_EXPORT
-u32 gf_sys_clock()
+static u64 gf_clock_raw_us(void)
 {
 	struct timeval now;
 	gettimeofday(&now, NULL);
-	return (u32) ( ( (u64)(now.tv_sec)*1000 + (now.tv_usec) / 1000) - sys_start_time );
-}
-
-GF_EXPORT
-u64 gf_sys_clock_high_res()
-{
-	struct timeval now;
-	gettimeofday(&now, NULL);
-	return (u64)(now.tv_sec)*1000000 + (now.tv_usec) - sys_start_time_hr;
+	return (u64) now.tv_sec * 1000000 + now.tv_usec;
 }
 
 #endif
@@ -156,16 +188,9 @@ u64 gf_sys_clock_high_res()
 #ifdef GPAC_CONFIG_EMSCRIPTEN
 #include <emscripten/emscripten.h>
 
-GF_EXPORT
-u32 gf_sys_clock()
+static u64 gf_clock_raw_us(void)
 {
-	return (u32)(emscripten_get_now() - sys_start_time);
-}
-
-GF_EXPORT
-u64 gf_sys_clock_high_res()
-{
-	return (long long)(emscripten_get_now() * 1000.0) - sys_start_time_hr;
+	return (u64) ((long long) (emscripten_get_now() * 1000.0));
 }
 
 #endif
@@ -176,10 +201,8 @@ GF_Err gf_sys_enable_userws(Bool start);
 static Bool gpac_disable_rti = GF_FALSE;
 
 
-GF_EXPORT
-void gf_sleep(u32 ms)
+void gf_sleep_unscaled(u32 ms)
 {
-
 #ifdef WIN32
 	Sleep(ms);
 #else
@@ -215,7 +238,12 @@ void gf_sleep(u32 ms)
 		sel_err = select(0, NULL, NULL, NULL, &tv);
 	} while ( sel_err && (errno == EINTR) );
 #endif
+}
 
+GF_EXPORT
+void gf_sleep(u32 ms)
+{
+	gf_sleep_unscaled(gf_clock_unscale_ms(ms));
 }
 
 #ifndef gettimeofday
@@ -405,20 +433,53 @@ u32 gf_rand()
 #include <sys/stat.h>
 #endif
 
-GF_EXPORT
-void gf_utc_time_since_1970(u32 *sec, u32 *msec)
+static s64 ntp_shift_sec = 0;
+static u32 ntp_shift_us = 0;
+
+/*Raw epoch time in microseconds, as reported by the platform wall clock*/
+static u64 gf_wall_clock_raw_us(void)
 {
 #if defined (WIN32) && !defined(_WIN32_WCE)
 	struct _timeb	tb;
 	_ftime( &tb );
-	*sec = (u32) tb.time;
-	*msec = tb.millitm;
+	return (u64) tb.time * 1000000 + (u64) tb.millitm * 1000;
 #else
 	struct timeval tv;
 	gettimeofday(&tv, NULL);
-	*sec = (u32) tv.tv_sec;
-	*msec = tv.tv_usec/1000;
+	return (u64) tv.tv_sec * 1000000 + (u64) tv.tv_usec;
 #endif
+}
+
+/*Epoch time in microseconds, scaled by clock_speed_pct when -scale-wallclock is set*/
+static u64 gf_wall_clock_us(void)
+{
+	u64 raw, elapsed;
+	raw = gf_wall_clock_raw_us();
+	if (!wall_clock_scaled) return raw;
+	elapsed = (raw > wall_anchor_us) ? (raw - wall_anchor_us) : 0;
+	return wall_anchor_us + gf_clock_scale_us(elapsed);
+}
+
+static void gf_net_set_ntp_shift(s64 shift_us)
+{
+	s64 s = shift_us / 1000000;
+	s32 r = (s32) (shift_us % 1000000);
+	if (r < 0) {
+		r += 1000000;
+		s -= 1;
+	}
+	ntp_shift_sec = s;
+	ntp_shift_us = (u32) r;
+}
+
+GF_EXPORT
+void gf_utc_time_since_1970(u32 *sec, u32 *msec)
+{
+	//add the sub-second part of the shift to the clock first, so that it
+	//carries over to the seconds side of the result
+	u64 shifted = gf_wall_clock_us() + ntp_shift_us;
+	*sec = (u32) (shifted / 1000000) + (u32) ntp_shift_sec;
+	*msec = (u32) ((shifted % 1000000) / 1000);
 }
 
 GF_EXPORT
@@ -724,16 +785,10 @@ static u64 mem_at_startup = 0;
 #endif
 
 #ifdef WIN32
-static u32 (*OS_GetSysClock)();
-
-u32 gf_sys_clock()
-{
-	return OS_GetSysClock();
-}
-
-
 static u64 (*OS_GetSysClockHR)();
-u64 gf_sys_clock_high_res()
+
+//The WIN32 clocks are already relative to init_counter (see gf_sys_init)
+static u64 gf_clock_raw_us(void)
 {
 	return OS_GetSysClockHR();
 }
@@ -744,20 +799,18 @@ u64 gf_sys_clock_high_res()
 
 #include <timeapi.h>
 
-static u32 OS_GetSysClockHIGHRES()
-{
-	LARGE_INTEGER now;
-	QueryPerformanceCounter(&now);
-	now.QuadPart -= init_counter.QuadPart;
-	return (u32) ((now.QuadPart * 1000) / frequency.QuadPart);
-}
-
 static u64 OS_GetSysClockHIGHRES_FULL()
 {
 	LARGE_INTEGER now;
+	u64 ticks, q, r;
 	QueryPerformanceCounter(&now);
-	now.QuadPart -= init_counter.QuadPart;
-	return (u64) ((now.QuadPart * 1000000) / frequency.QuadPart);
+	//elapsed ticks
+	ticks = (u64) (now.QuadPart - init_counter.QuadPart);
+	//convert to microseconds without overflowing: at the usual 10 MHz QPC
+	//frequency, multiplying first would overflow u64 after about 21 days
+	q = ticks / frequency.QuadPart;
+	r = ticks % frequency.QuadPart;
+	return q * 1000000 + (r * 1000000) / frequency.QuadPart;
 }
 
 static u32 OS_GetSysClockNORMAL()
@@ -892,6 +945,43 @@ Bool gf_sys_old_arch_compat()
 	return gpac_old_arch;
 }
 
+void gf_sys_set_clock_speed(GF_Fraction *speed)
+{
+	s64 p;
+	if (!speed || (speed->den <= 0) || (speed->num <= 0)) {
+		if (speed)
+			GF_LOG(GF_LOG_WARNING, GF_LOG_CORE, ("[core] -clock-speed %d/%d is not a positive fraction, using nominal speed\n", speed->num, speed->den));
+		clock_speed_pct = GF_CLOCK_SPEED_DEFAULT;
+		return;
+	}
+	p = ((s64) speed->num * 100) / speed->den;
+	//0 would stall the clock and a huge value would wrap gf_sys_clock within minutes
+	if (!p || (p > GF_CLOCK_SPEED_MAX)) {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_CORE, ("[core] -clock-speed %d/%d out of range (1..%u%%), using nominal speed\n", speed->num, speed->den, GF_CLOCK_SPEED_MAX));
+		clock_speed_pct = GF_CLOCK_SPEED_DEFAULT;
+		return;
+	}
+	clock_speed_pct = (u32) p;
+	if (p != GF_CLOCK_SPEED_DEFAULT)
+		GF_LOG(GF_LOG_INFO, GF_LOG_CORE, ("[core] clock speed set to %u%% of nominal\n", (u32) p));
+}
+
+u32 gf_sys_get_clock_speed()
+{
+	return clock_speed_pct;
+}
+
+void gf_sys_scale_wall_clock(Bool enable)
+{
+	wall_clock_scaled = enable;
+	if (!enable) return;
+	if (clock_speed_pct == GF_CLOCK_SPEED_DEFAULT) {
+		GF_LOG(GF_LOG_INFO, GF_LOG_CORE, ("[core] -scale-wallclock set but clock speed is nominal, NTP and UTC clocks unchanged\n"));
+	} else {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_CORE, ("[core] NTP and UTC clocks scaled to %u%%: absolute timestamps are no longer real time and will not match other processes\n", clock_speed_pct));
+	}
+}
+
 #ifdef GPAC_ENABLE_COVERAGE
 GF_EXPORT
 Bool gf_sys_is_cov_mode()
@@ -914,10 +1004,10 @@ void gf_log_reset_file()
 #ifndef GPAC_DISABLE_LOG
 	if (gpac_log_file_name) {
 		if (gpac_log_file) gf_fclose(gpac_log_file);
+		gpac_log_file = NULL;
 #ifdef GPAC_CONFIG_EMSCRIPTEN
 		gpac_log_console = GF_FALSE;
 		if (gpac_log_file_name && !strcmp(gpac_log_file_name, "console")) {
-			gpac_log_file = NULL;
 			gpac_log_console = GF_TRUE;
 			return;
 		}
@@ -1048,9 +1138,23 @@ GF_Err gf_sys_set_args(s32 argc, const char **argv)
 			}
 #endif
 			else if (!stricmp(arg, "-ntp-shift")) {
-				s32 shift = arg_val ? atoi(arg_val) : 0;
-				gf_net_set_ntp_shift(shift);
+				GF_Fraction shift;
+				if (!arg_val || !gf_parse_frac(arg_val, &shift) || !shift.den) {
+					GF_LOG(GF_LOG_WARNING, GF_LOG_APP, ("[core] Invalid value for argument -ntp-shift, ignoring\n"));
+				} else {
+					gf_net_set_ntp_shift(((s64) shift.num * 1000000) / shift.den);
+				}
 				if (!use_sep) i += 1;
+			} else if (!stricmp(arg, "-clock-speed")) {
+				GF_Fraction speed;
+				if (!arg_val || !gf_parse_frac(arg_val, &speed)) {
+					GF_LOG(GF_LOG_WARNING, GF_LOG_APP, ("[core] Invalid value for argument -clock-speed, ignoring\n"));
+				} else {
+					gf_sys_set_clock_speed(&speed);
+				}
+				if (!use_sep) i += 1;
+			} else if (!stricmp(arg, "-scale-wallclock")) {
+				gf_sys_scale_wall_clock(bool_value);
 			} else if (gf_opts_load_option(arg, arg_val, &consumed, &e)) {
 				if (e) return e;
 
@@ -1471,11 +1575,9 @@ GF_Err gf_sys_init(GF_MemTrackerType mem_tracker_type, const char *profile)
 		/*clock setup*/
 		if (QueryPerformanceFrequency(&frequency)) {
 			QueryPerformanceCounter(&init_counter);
-			OS_GetSysClock = OS_GetSysClockHIGHRES;
 			OS_GetSysClockHR = OS_GetSysClockHIGHRES_FULL;
 			GF_LOG(GF_LOG_INFO, GF_LOG_CORE, ("[core] using WIN32 performance timer\n"));
 		} else {
-			OS_GetSysClock = OS_GetSysClockNORMAL;
 			OS_GetSysClockHR = OS_GetSysClockNORMAL_FULL;
 			GF_LOG(GF_LOG_INFO, GF_LOG_CORE, ("[core] using WIN32 regular timer\n"));
 		}
@@ -1527,11 +1629,12 @@ GF_Err gf_sys_init(GF_MemTrackerType mem_tracker_type, const char *profile)
 		memset(&the_rti, 0, sizeof(GF_SystemRTInfo));
 		the_rti.pid = getpid();
 		the_rti.nb_cores = (u32) sysconf( _SC_NPROCESSORS_ONLN );
-		sys_start_time = 0;
-		sys_start_time_hr = 0;
-		sys_start_time = gf_sys_clock();
-		sys_start_time_hr = gf_sys_clock_high_res();
 #endif
+		//anchor the clock on now, so gf_sys_clock reports time since init
+		clock_speed_pct = GF_CLOCK_SPEED_DEFAULT;
+		wall_clock_scaled = GF_FALSE;
+		clock_anchor_us = gf_clock_raw_us();
+		wall_anchor_us = gf_wall_clock_raw_us();
 		GF_LOG(GF_LOG_INFO, GF_LOG_CORE, ("[core] process id %d\n", the_rti.pid));
 
 #ifndef _WIN32_WCE
@@ -1575,6 +1678,10 @@ GF_Err gf_sys_init(GF_MemTrackerType mem_tracker_type, const char *profile)
 void gf_net_close_capture();
 #endif
 
+#ifndef GPAC_DISABLE_3D
+extern Bool gl_fun_loaded;
+#endif
+
 extern GF_List *gfio_delete_handlers;
 extern GF_List *allocated_gfios;
 
@@ -1614,6 +1721,7 @@ void gf_sys_close()
 #endif
 		if (gpac_lang_file) gf_cfg_del(gpac_lang_file);
 		gpac_lang_file = NULL;
+		gpac_lang_code = NULL;
 
 		gf_sys_cleanup_help();
 
@@ -1630,13 +1738,23 @@ void gf_sys_close()
 		gpac_argc = 0;
 		gpac_argv = NULL;
 		memory_at_gpac_startup = 0;
-		gpac_test_mode = gpac_old_arch = gpac_discard_config = GF_FALSE;
+		gpac_test_mode = gpac_old_arch = gpac_discard_config = gpac_disable_rti = GF_FALSE;
+		gf_sys_set_clock_speed(NULL);
+		wall_clock_scaled = GF_FALSE;
 
 		gf_list_del(all_blobs);
 		all_blobs = NULL;
 
 		gf_list_del(gfio_delete_handlers);
+		gfio_delete_handlers = NULL;
 		gf_list_del(allocated_gfios);
+		allocated_gfios = NULL;
+
+	/*GL function pointers are resolved against the GL driver, which can be
+	unloaded when the vout module is closed (see gf_modules_del above)*/
+#ifndef GPAC_DISABLE_3D
+		gl_fun_loaded = GF_FALSE;
+#endif
 
 #if !defined(GPAC_DISABLE_NETCAP) && !defined(GPAC_DISABLE_NETWORK)
 		gf_net_close_capture();
@@ -2632,14 +2750,6 @@ GF_Err gf_global_resource_unlock(GF_GlobalLock * lock) {
 #endif //global lock uni-used
 
 
-static u32 ntp_shift = GF_NTP_SEC_1900_TO_1970;
-
-GF_EXPORT
-void gf_net_set_ntp_shift(s32 shift)
-{
-	ntp_shift = GF_NTP_SEC_1900_TO_1970 + shift;
-}
-
 /*
 		NTP tools
 */
@@ -2647,17 +2757,23 @@ GF_EXPORT
 void gf_net_get_ntp(u32 *sec, u32 *frac)
 {
 	u64 frac_part;
-	struct timeval now;
-	gettimeofday(&now, NULL);
-	if (sec) {
-		*sec = (u32) (now.tv_sec) + ntp_shift;
+	s64 shift_sec = ntp_shift_sec;
+	u64 now_us = gf_wall_clock_us();
+	u32 now_sec = (u32) (now_us / 1000000);
+	u32 now_usec = (u32) (now_us % 1000000);
+
+	//add the sub-second part of the shift, carrying over to the seconds side
+	frac_part = (now_usec + ntp_shift_us) * 0xFFFFFFFFULL;
+	frac_part /= 1000000;
+	if (frac_part > 0xFFFFFFFFULL) {
+		frac_part -= 0xFFFFFFFFULL;
+		shift_sec += 1;
 	}
 
-	if (frac) {
-		frac_part = now.tv_usec * 0xFFFFFFFFULL;
-		frac_part /= 1000000;
+	if (frac)
 		*frac = (u32) ( frac_part );
-	}
+	if (sec)
+		*sec = (u32) ((s64) now_sec + GF_NTP_SEC_1900_TO_1970 + shift_sec);
 }
 
 GF_EXPORT

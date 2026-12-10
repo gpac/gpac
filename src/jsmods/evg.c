@@ -7779,48 +7779,46 @@ static int js_evg_load_module(JSContext *c, JSModuleDef *m)
 	JSValue ctor;
 	JSValue proto;
 	JSValue global;
-
-	if (!canvas_class_id) {
-		JSRuntime *rt = JS_GetRuntime(c);
-
-		JS_NewClassID(&canvas_class_id);
+	JSRuntime *rt = JS_GetRuntime(c);
+	if (!JS_IsRegisteredClass(rt, canvas_class_id)) {
+		GF_NewClassID(&canvas_class_id);
 		JS_NewClass(rt, canvas_class_id, &canvas_class);
 
-		JS_NewClassID(&path_class_id);
+		GF_NewClassID(&path_class_id);
 		JS_NewClass(rt, path_class_id, &path_class);
 
-		JS_NewClassID(&mx2d_class_id);
+		GF_NewClassID(&mx2d_class_id);
 		JS_NewClass(rt, mx2d_class_id, &mx2d_class);
 
-		JS_NewClassID(&colmx_class_id);
+		GF_NewClassID(&colmx_class_id);
 		JS_NewClass(rt, colmx_class_id, &colmx_class);
 
-		JS_NewClassID(&stencil_class_id);
+		GF_NewClassID(&stencil_class_id);
 		JS_NewClass(rt, stencil_class_id, &stencil_class);
 
-		JS_NewClassID(&texture_class_id);
+		GF_NewClassID(&texture_class_id);
 		JS_NewClass(rt, texture_class_id, &texture_class);
 
 #ifndef GPAC_DISABLE_FONTS
-		JS_NewClassID(&text_class_id);
+		GF_NewClassID(&text_class_id);
 		JS_NewClass(rt, text_class_id, &text_class);
 #endif
 
-		JS_NewClassID(&matrix_class_id);
+		GF_NewClassID(&matrix_class_id);
 		JS_NewClass(rt, matrix_class_id, &matrix_class);
 
 #ifndef GPAC_DISABLE_3D
-		JS_NewClassID(&mesh_class_id);
+		GF_NewClassID(&mesh_class_id);
 		JS_NewClass(rt, mesh_class_id, &mesh_class);
 #endif
 
-		JS_NewClassID(&shader_class_id);
+		GF_NewClassID(&shader_class_id);
 		JS_NewClass(rt, shader_class_id, &shader_class);
 
-		JS_NewClassID(&vai_class_id);
+		GF_NewClassID(&vai_class_id);
 		JS_NewClass(rt, vai_class_id, &vai_class);
 
-		JS_NewClassID(&va_class_id);
+		GF_NewClassID(&va_class_id);
 		JS_NewClass(rt, va_class_id, &va_class);
 
 #ifdef GPAC_ENABLE_COVERAGE
@@ -7829,13 +7827,13 @@ static int js_evg_load_module(JSContext *c, JSModuleDef *m)
 #endif
 
 #ifdef EVG_USE_JS_SHADER
-		JS_NewClassID(&fragment_class_id);
+		GF_NewClassID(&fragment_class_id);
 		JS_NewClass(rt, fragment_class_id, &fragment_class);
 
-		JS_NewClassID(&vertex_class_id);
+		GF_NewClassID(&vertex_class_id);
 		JS_NewClass(rt, vertex_class_id, &vertex_class);
 
-		JS_NewClassID(&vaires_class_id);
+		GF_NewClassID(&vaires_class_id);
 		JS_NewClass(rt, vaires_class_id, &vaires_class);
 #endif// EVG_USE_JS_SHADER
 

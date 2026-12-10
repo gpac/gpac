@@ -192,7 +192,7 @@ GLDECL_FUNC(glVertexAttribIPointer);
 
 #endif //LOAD_GL_2_0
 
-static Bool gl_fun_loaded = GF_FALSE;
+Bool gl_fun_loaded = GF_FALSE;
 void gf_opengl_init()
 {
 	if (gl_fun_loaded) return;

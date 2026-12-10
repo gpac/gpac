@@ -1456,6 +1456,9 @@ void gf_dm_configure_cache(GF_DownloadSession *sess)
 			gf_cache_remove_entry_from_session(sess);
 			sess->cache_entry = NULL;
 			sess->reused_cache_entry = GF_FALSE;
+			//disable caching for this session (otherwise we'd return NULL -> failure)
+			sess->use_cache_file = GF_FALSE;
+			GF_LOG(GF_LOG_INFO, GF_LOG_HTTP, ("[%s] existing cache entry used by other process, not caching session to disk\n", sess->log_name));
 			return;
 		}
 	}

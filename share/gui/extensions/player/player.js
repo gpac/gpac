@@ -1104,6 +1104,8 @@ extension = {
                     this.initial_speed = Number(arg.substring(7));
                 } else if (arg.startsWith('-start=')) {
                     this.initial_start = Number(arg.substring(7));
+                } else if (arg.startsWith('-exit')) {
+					this.load_exit();
                 } else if (arg.startsWith('-size=')) {
 					let s = arg.substring(6).split('x');
 					if (s.length==2) {
@@ -1142,6 +1144,31 @@ extension = {
         this.controler.show();
         gw_hide_dock();
 
+    },
+
+    load_exit: function() {
+		let nb_empty=0;
+		session.post_task( ()=> {
+			session.lock_filters(true);
+			let nb_filters = session.nb_filters;
+			let has_pending = false;
+			for (let idx=0; idx<nb_filters; idx++) {
+				let f = session.get_filter(idx);
+				if (f.connections_pending) {
+					has_pending = true;
+					break;
+				}
+			}
+			session.lock_filters(false);
+			if (has_pending) {
+				nb_empty=0;
+				return 1000;
+			}
+			nb_empty++;
+			if (nb_empty<20) return 50;
+			scene.exit(0);
+			return;
+		});
     },
 
     coverage_tests: function() {
