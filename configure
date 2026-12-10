@@ -1958,12 +1958,17 @@ config_package freenect "libfreenect" "" "-lfreenect" "freenect" '#include <libf
 int main( void ) { freenect_context *f_ctx; freenect_init(&f_ctx, NULL); return 0; }'
 
 
-config_package vorbis "vorbis" "" "-lvorbis" "" '#include <vorbis/codec.h>
+config_package vorbis "vorbis" "" "-lvorbis -lm -logg" "" '#include <vorbis/codec.h>
 int main( void ) { vorbis_info vi; vorbis_info_init(&vi); return 0; }'
 
 
 config_package theora "theora" "" "-ltheora -logg" "" '#include <theora/theora.h>
-int main( void ) { theora_info ti; theora_info_init(&ti); return 0; }'
+int main(void)
+{
+    theora_state state;
+    yuv_buffer yuv;
+    return theora_decode_YUVout(&state, &yuv);
+}'
 
 config_package nghttp2 "libnghttp2" "" "-lnghttp2" "" '#include <stdio.h>
 #include <nghttp2/nghttp2.h>
@@ -2159,13 +2164,13 @@ config_package dvb4linux "" "" "" "" '#include <linux/dvb/dmx.h>
 #include <linux/dvb/frontend.h>
 int main( void ) {return 0;}'
 
-config_package alsa "libasound" "" "" "" '#include <alsa/asoundlib.h>
+config_package alsa "libasound" "" "-lasound" "" '#include <alsa/asoundlib.h>
 int main( void ) {return 0;}'
 
-config_package pulseaudio "libpulse" "" "" "" '#include <pulse/pulseaudio.h>
+config_package pulseaudio "libpulse" "" "-lpulse -lpulse-simple" "" '#include <pulse/pulseaudio.h>
 int main( void ) {return 0;}'
 
-config_package jack "libjack" "" "" "" '#include <jack/jack.h>
+config_package jack "libjack" "" "-ljack" "" '#include <jack/jack.h>
 int main( void ) {return 0;}'
 
 
@@ -2173,10 +2178,15 @@ directfb_lib="-ldirectfb -lfusion -ldirect"
 check_has_lib directfb "$directfb_lib" '#include <directfb.h>
 int main( void ) {return 0;}'
 
-
 #config X11
-check_has_lib x11 "-I$X11_PATH/include -L$X11_PATH/lib" '#include <X11/Xlib.h>
-int main( void ) { return 0; }'
+check_has_lib x11 "-I$X11_PATH/include -L$X11_PATH/lib -lX11" '#include <X11/Xlib.h>
+int main(void)
+{
+    Display *display = XOpenDisplay(NULL);
+    if (!display) return 1;
+    XCloseDisplay(display);
+    return 0;
+}'
 
 if test "$has_x11" = "yes" ; then
     #look for X11 shared memory support
@@ -2222,7 +2232,7 @@ static_modules="yes"
 fi
 
 if test "$static_modules" = "yes"; then
-if test "$has_openhevc" != "no" -a "$has_ffmpeg!=no"; then
+if test "$has_openhevc" != "no" -a "$has_ffmpeg" != "no"; then
     #we cannot have both openhevc and ffmpeg in static build / modules
     has_openhevc="no"
 fi
@@ -3297,10 +3307,12 @@ fi
 
 if test "$has_vorbis" != "no" ; then
     echo "#define GPAC_HAS_VORBIS" >> $TMPH
+    echo "#define GPAC_EXTERNAL_LIBOGG" >> $TMPH
 fi
 
 if test "$has_theora" != "no" ; then
     echo "#define GPAC_HAS_THEORA" >> $TMPH
+    echo "#define GPAC_EXTERNAL_LIBOGG" >> $TMPH
 fi
 
 if test "$has_ffmpeg" != "no"; then
