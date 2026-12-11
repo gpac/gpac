@@ -2272,8 +2272,21 @@ Computes the CRC32 value of a buffer.
 u32 gf_crc_32(const u8 *data, u32 size);
 
 
+/*! Compression framing used by gf_gz_compress_payload_ex / gf_gz_decompress_payload_ex
+\hideinitializer
+ */
+typedef enum
+{
+	/*! raw DEFLATE stream (RFC 1951), no header nor trailer */
+	GF_COMP_RAW	= 0,
+	/*! gzip framing (RFC 1952) */
+	GF_COMP_GZ	= 1,
+	/*! zlib framing (RFC 1950) */
+	GF_COMP_ZLIB	= 2,
+} GF_CompFraming;
+
 /**
-Compresses a data buffer in place using zlib/deflate. Buffer may be reallocated in the process.
+Compresses a data buffer in place using raw DEFLATE (RFC 1951, no zlib/gzip header). Buffer may be reallocated in the process.
 \param data pointer to the data buffer to be compressed
 \param data_len length of the data buffer to be compressed
 \param out_size pointer for output buffer size
@@ -2282,20 +2295,20 @@ Compresses a data buffer in place using zlib/deflate. Buffer may be reallocated 
 GF_Err gf_gz_compress_payload(u8 **data, u32 data_len, u32 *out_size);
 
 /**
-Compresses a data buffer in place using zlib/deflate. Buffer may be reallocated in the process.
+Compresses a data buffer in place using deflate. Buffer may be reallocated in the process.
 \param data pointer to the data buffer to be compressed
 \param data_len length of the data buffer to be compressed
 \param out_size pointer for output buffer size
 \param data_offset offset in source buffer - the input payload size is data_len - data_offset
 \param skip_if_larger if GF_TRUE, will not override source buffer if compressed version is larger than input data
 \param out_comp_data if not NULL, the compressed result is set in this pointer rather than doing inplace compression
-\param use_gz if true, GZ header is present
+\param comp_mode compression framing, one of GF_COMP_RAW, GF_COMP_GZ, GF_COMP_ZLIB
 \return error if any
  */
-GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *out_size, u8 data_offset, Bool skip_if_larger, u8 **out_comp_data, Bool use_gz);
+GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *out_size, u8 data_offset, Bool skip_if_larger, u8 **out_comp_data, GF_CompFraming comp_mode);
 
 /**
-Decompresses a data buffer using zlib/inflate.
+Decompresses a data buffer using raw DEFLATE (RFC 1951, no zlib/gzip header).
 \param data data buffer to be decompressed
 \param data_len length of the data buffer to be decompressed
 \param uncompressed_data pointer to the uncompressed data buffer. The resulting buffer is NULL-terminated. It is the responsibility of the caller to free this buffer.
@@ -2305,15 +2318,15 @@ Decompresses a data buffer using zlib/inflate.
 GF_Err gf_gz_decompress_payload(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size);
 
 /**
-Decompresses a data buffer using zlib/inflate.
+Decompresses a data buffer using inflate.
 \param data data buffer to be decompressed
 \param data_len length of the data buffer to be decompressed
 \param uncompressed_data pointer to the uncompressed data buffer. The resulting buffer is NULL-terminated. It is the responsibility of the caller to free this buffer.
 \param out_size size of the uncompressed buffer
-\param use_gz if true, gz header is present
+\param comp_mode compression framing, one of GF_COMP_RAW, GF_COMP_GZ, GF_COMP_ZLIB
 \return error if any
  */
-GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size, Bool use_gz);
+GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size, GF_CompFraming comp_mode);
 
 
 /**

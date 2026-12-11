@@ -1456,7 +1456,7 @@ GF_Err gf_xml_sax_parse_file(GF_SAXParser *parser, const char *fileName, gf_xml_
 		//gzip-compressed blob (e.g. an HTTP body sent with Content-Encoding: gzip), accepted like gf_gzopen does for files
 		if ((size>2) && (xml_mem_address[0]==0x1f) && (xml_mem_address[1]==0x8b)) {
 			u32 unz_size = 0;
-			e = gf_gz_decompress_payload_ex(xml_mem_address, size, &unz_data, &unz_size, GF_TRUE);
+			e = gf_gz_decompress_payload_ex(xml_mem_address, size, &unz_data, &unz_size, GF_COMP_GZ);
 			if (e) {
 				gf_blob_release(fileName);
 				return e;

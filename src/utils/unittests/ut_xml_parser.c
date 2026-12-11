@@ -261,7 +261,7 @@ unittest(xml_dom_parse_gzip_blob)
 	// the same document gzip-compressed, as an HTTP body sent with Content-Encoding: gzip
 	u8 *gz = NULL;
 	u32 gz_size = 0;
-	assert_equal(gf_gz_compress_payload_ex((u8 **) &xml, len, &gz_size, 0, GF_FALSE, &gz, GF_TRUE), GF_OK, "%d");
+	assert_equal(gf_gz_compress_payload_ex((u8 **) &xml, len, &gz_size, 0, GF_FALSE, &gz, GF_COMP_GZ), GF_OK, "%d");
 	assert_true(gz && (gz[0] == 0x1f) && (gz[1] == 0x8b));
 	assert_equal(parse_blob(gz, gz_size, &root_name), GF_OK, "%d");
 	assert_true(root_name && !strcmp(root_name, "MPD"));

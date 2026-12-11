@@ -233,8 +233,18 @@ GF_Err gf_isom_box_parse_ex(GF_Box **outBox, GF_BitStream *bs, u32 parent_type, 
 				compressed_size = (u32) (size - 8 - extra_bytes);
 				if (!compressed_size || gf_bs_read_data(bs, compb, compressed_size) != compressed_size)
 					e = GF_NON_COMPLIANT_BITSTREAM;
-				else
-					e = gf_gz_decompress_payload_ex(compb, compressed_size, &uncomp_data, &osize, GF_FALSE);
+				else {
+					/* QT cmov (do_uncompress==2) is zlib-framed (RFC 1950) per Apple dcom 'zlib';
+					   ISOM compressed boxes are raw DEFLATE (RFC 1951), with zlib fallback for legacy files */
+					GF_CompFraming cmode = (do_uncompress==2) ? GF_COMP_ZLIB : GF_COMP_RAW;
+					e = gf_gz_decompress_payload_ex(compb, compressed_size, &uncomp_data, &osize, cmode);
+					if (e && do_uncompress!=2) {
+						e = gf_gz_decompress_payload_ex(compb, compressed_size, &uncomp_data, &osize, GF_COMP_ZLIB);
+						if (!e) {
+							GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[iso file] RFC 1950 zlib deflate detected instead of RFC 1951 for box type %s (0x%08X)\n", gf_4cc_to_str(otype), otype));
+						}
+					}
+				}
 				if (e) {
 					gf_free(compb);
 					GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Failed to uncompress payload for box type %s (0x%08X)\n", gf_4cc_to_str(otype), otype));
