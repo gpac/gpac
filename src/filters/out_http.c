@@ -5123,7 +5123,7 @@ next_pck:
 			eods = gf_filter_pck_get_property(pck, GF_PROP_PCK_EODS);
 			if (in->no_cte_llhas_cache_size && (!has_markers || start || (eods && eods->value.boolean))) {
 				in->no_cte_flush_pending = GF_TRUE;
-				ctx->next_wake_us = 1;
+				httpout_ask_wake(ctx, 1);
 				goto next_pck;
 			}
 			if (!has_markers) goto cte_frag_done;
@@ -5154,7 +5154,7 @@ next_pck:
 				in->no_cte_flush_pending = GF_TRUE;
 			}
 			gf_filter_pid_drop_packet(in->ipid);
-			ctx->next_wake_us = 1;
+			httpout_ask_wake(ctx, 1);
 			goto next_pck;
 		}
 cte_frag_done:
