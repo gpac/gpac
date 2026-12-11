@@ -2179,7 +2179,8 @@ static void httpout_sess_io(void *usr_cbk, GF_NETIO_Parameter *parameter)
 	}
 
 	//parse byte range except if associated input in single mode where byte ranges are ignored
-	if ((!sess->in_source || !sess->ctx->single_mode) && !httpout_sess_parse_range(sess, (char *) range, &response_body)) {
+	//or if not modified: a 304 reply has no body, so the range does not apply
+	if (!not_modified && (!sess->in_source || !sess->ctx->single_mode) && !httpout_sess_parse_range(sess, (char *) range, &response_body)) {
 		goto exit;
 	}
 
@@ -4062,8 +4063,8 @@ resend:
 	//we have ranges
 	if (sess->nb_ranges) {
 		Bool range_done=GF_FALSE;
-		//current range is done
-		if ((sess->ranges[sess->range_idx].end>0)
+		//current range is done - an open range has end -1, end 0 is the closed range "0-0"
+		if ((sess->ranges[sess->range_idx].end>=0)
 			&& ((s64) sess->file_pos > sess->ranges[sess->range_idx].end)
 		) {
 			//load next range, seeking file
@@ -4077,7 +4078,7 @@ resend:
 			}
 		}
 		if (!range_done && (sess->range_idx<sess->nb_ranges)) {
-			if (sess->ranges[sess->range_idx].end>0) {
+			if (sess->ranges[sess->range_idx].end>=0) {
 				to_read = sess->ranges[sess->range_idx].end + 1 - sess->file_pos;
 				//we have an explicit closed range request, stop even if file is still being produced
 				file_in_progress = GF_FALSE;
