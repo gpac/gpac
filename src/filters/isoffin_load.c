@@ -2081,6 +2081,77 @@ GF_Err isor_declare_objects(ISOMReader *read)
 	return GF_OK;
 }
 
+static Bool isor_get_grid_tile_info(ISOMReader *read, u32 item_id, u32 tile_w, u32 tile_h, u32 *pos_x, u32 *pos_y, u32 *grid_w, u32 *grid_h, u32 *grid_id)
+{
+	u32 primary_id, item_idx, item_type, rows, cols, width, height, flags, i, ref_count;
+	u8 *data = NULL;
+	u32 data_size = 0;
+	GF_BitStream *bs;
+
+	primary_id = gf_isom_get_meta_primary_item_id(read->mov, GF_TRUE, 0);
+	if (!primary_id || (primary_id == item_id)) return GF_FALSE;
+
+	item_idx = gf_isom_get_meta_item_by_id(read->mov, GF_TRUE, 0, primary_id);
+	if (!item_idx) return GF_FALSE;
+
+	item_type = 0;
+	if (gf_isom_get_meta_item_info(read->mov, GF_TRUE, 0, item_idx, &primary_id, &item_type, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) != GF_OK)
+		return GF_FALSE;
+	if (item_type != GF_4CC('g','r','i','d')) return GF_FALSE;
+
+	if (gf_isom_extract_meta_item_mem(read->mov, GF_TRUE, 0, primary_id, &data, &data_size, NULL, NULL, GF_FALSE) != GF_OK) {
+		if (data) gf_free(data);
+		return GF_FALSE;
+	}
+	if (!data || (data_size < 8)) {
+		if (data) gf_free(data);
+		return GF_FALSE;
+	}
+
+	bs = gf_bs_new(data, data_size, GF_BITSTREAM_READ);
+	if (!bs) {
+		gf_free(data);
+		return GF_FALSE;
+	}
+	gf_bs_read_u8(bs); //version
+	flags = gf_bs_read_u8(bs);
+	if ((flags & 1) && (data_size < 12)) {
+		gf_bs_del(bs);
+		gf_free(data);
+		return GF_FALSE;
+	}
+	rows = gf_bs_read_u8(bs) + 1;
+	cols = gf_bs_read_u8(bs) + 1;
+	if (flags & 1) {
+		width = gf_bs_read_u32(bs);
+		height = gf_bs_read_u32(bs);
+	} else {
+		width = gf_bs_read_u16(bs);
+		height = gf_bs_read_u16(bs);
+	}
+	gf_bs_del(bs);
+	gf_free(data);
+
+	if (!rows || !cols || !width || !height || !tile_w || !tile_h) return GF_FALSE;
+
+	ref_count = gf_isom_meta_get_item_ref_count(read->mov, GF_TRUE, 0, primary_id, GF_4CC('d','i','m','g'));
+	if (!ref_count) return GF_FALSE;
+
+	for (i=1; i<=ref_count; i++) {
+		if (gf_isom_meta_get_item_ref_id(read->mov, GF_TRUE, 0, primary_id, GF_4CC('d','i','m','g'), i) == item_id)
+			break;
+	}
+	if (i > ref_count) return GF_FALSE;
+
+	i--;
+	*pos_x = (i % cols) * tile_w;
+	*pos_y = (i / cols) * tile_h;
+	*grid_w = width;
+	*grid_h = height;
+	*grid_id = primary_id;
+	return GF_TRUE;
+}
+
 Bool isor_declare_item_properties(ISOMReader *read, ISOMChannel *ch, u32 item_idx)
 {
 	GF_ImageItemProperties props;
@@ -2178,6 +2249,20 @@ retry:
 	if (props.width && props.height) {
 		gf_filter_pid_set_property(pid, GF_PROP_PID_WIDTH, &PROP_UINT(props.width));
 		gf_filter_pid_set_property(pid, GF_PROP_PID_HEIGHT, &PROP_UINT(props.height));
+	}
+
+	if (!read->play_only_track_id && !read->itt && (item_codecid == GF_CODECID_HEVC) && props.width && props.height) {
+		u32 pos_x, pos_y, grid_w, grid_h, grid_id;
+		if (isor_get_grid_tile_info(read, item_id, props.width, props.height, &pos_x, &pos_y, &grid_w, &grid_h, &grid_id)) {
+			u32 srd_w = (pos_x < grid_w) ? MIN(props.width, grid_w - pos_x) : 0;
+			u32 srd_h = (pos_y < grid_h) ? MIN(props.height, grid_h - pos_y) : 0;
+			gf_filter_pid_set_property(pid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_HEVC_MERGE));
+			gf_filter_pid_set_property(pid, GF_PROP_PID_CODEC_MERGEABLE, &PROP_UINT(grid_id));
+			gf_filter_pid_set_property(pid, GF_PROP_PID_CROP_POS, &PROP_VEC2I_INT(pos_x, pos_y));
+			gf_filter_pid_set_property(pid, GF_PROP_PID_ORIG_SIZE, &PROP_VEC2I_INT(grid_w, grid_h));
+			gf_filter_pid_set_property(pid, GF_PROP_PID_SRD_REF, &PROP_VEC2I_INT(grid_w, grid_h));
+			gf_filter_pid_set_property(pid, GF_PROP_PID_SRD, &PROP_VEC4I_INT(pos_x, pos_y, srd_w, srd_h));
+		}
 	}
 
 	gf_filter_pid_set_property(pid, GF_PROP_PID_HIDDEN, props.hidden ? &PROP_BOOL(GF_TRUE) : NULL);
