@@ -29,6 +29,7 @@ $(UT_DIR)/media_tools/%.o $(UT_DIR)/media_tools/%.list: CFLAGS += $(MEDIATOOLS_C
 $(UT_DIR)/filters/unittests/ut_dec_cc.o $(UT_DIR)/filters/unittests/ut_dec_cc.list: CFLAGS += $(caption_cflags)
 $(UT_DIR)/utils/unittests/ut_downloader_cache.o $(UT_DIR)/utils/unittests/ut_downloader_cache.list: CFLAGS := $(ngtcp2_cflags) $(nghttp3_cflags) $(nghttp2_cflags) $(ssl_cflags) $(CFLAGS)
 $(UT_DIR)/utils/unittests/ut_downloader_ssl.o $(UT_DIR)/utils/unittests/ut_downloader_ssl.list: CFLAGS := $(ngtcp2_cflags) $(nghttp3_cflags) $(nghttp2_cflags) $(ssl_cflags) $(CFLAGS)
+$(UT_DIR)/utils/unittests/ut_downloader_reuse.o $(UT_DIR)/utils/unittests/ut_downloader_reuse.list: CFLAGS := $(ngtcp2_cflags) $(nghttp3_cflags) $(nghttp2_cflags) $(ssl_cflags) $(CFLAGS)
 
 $(UT_DIR)/%.o: %.c $(UT_CONFIG)
 	@mkdir -p $(dir $@)

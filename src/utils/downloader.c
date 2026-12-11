@@ -1284,6 +1284,20 @@ GF_Err gf_dm_sess_read(GF_DownloadSession *sess, char *data, u32 data_size, u32 
 	return e;
 }
 
+#ifdef GPAC_HTTPMUX
+/*checks if sess may send its requests on the HTTP/2 or HTTP/3 connection of conn_sess: same server and port,
+and both https:// or both http:// (GF_DOWNLOAD_SESSION_USE_SSL). Otherwise an https:// request would go out
+on the cleartext (h2c) connection of an http:// URL, without TLS or certificate check*/
+static Bool gf_dm_sess_can_share_connection(GF_DownloadSession *sess, GF_DownloadSession *conn_sess)
+{
+	if (strcmp(conn_sess->server_name, sess->server_name) || (conn_sess->port != sess->port))
+		return GF_FALSE;
+	if ((conn_sess->flags ^ sess->flags) & GF_DOWNLOAD_SESSION_USE_SSL)
+		return GF_FALSE;
+	return GF_TRUE;
+}
+#endif
+
 static void gf_dm_connect(GF_DownloadSession *sess)
 {
 	GF_Err e;
@@ -1348,7 +1362,7 @@ static void gf_dm_connect(GF_DownloadSession *sess)
 		u32 i, count = gf_list_count(sess->dm->all_sessions);
 		for (i=0; i<count; i++) {
 			GF_DownloadSession *a_sess = gf_list_get(sess->dm->all_sessions, i);
-			if (strcmp(a_sess->server_name, sess->server_name) || (a_sess->port != sess->port)) continue;
+			if (!gf_dm_sess_can_share_connection(sess, a_sess)) continue;
 			if (!a_sess->hmux_sess) {
 #ifdef GPAC_HAS_HTTP2
 				//we already ahd a connection to this server with H2 failure, do not try h2
