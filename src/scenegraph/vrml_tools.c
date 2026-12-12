@@ -158,6 +158,7 @@ void gf_sg_vrml_parent_setup(GF_Node *pNode)
 void gf_sg_vrml_parent_destroy(GF_Node *pNode)
 {
 	GF_VRMLParent* par = (GF_VRMLParent*)pNode;
+	Bool resetting = pNode->sgprivate->scenegraph && !pNode->sgprivate->scenegraph->RootNode;
 	GF_ChildNodeItem* addChildren = par->addChildren;
 	GF_ChildNodeItem* removeChildren = par->removeChildren;
 	par->addChildren = NULL;
@@ -165,7 +166,7 @@ void gf_sg_vrml_parent_destroy(GF_Node *pNode)
 	while (par->children) {
 		GF_ChildNodeItem *cur = par->children;
 		par->children = cur->next;
-		if (cur->node != pNode) gf_node_unregister(cur->node, pNode);
+		if (!resetting && (cur->node != pNode)) gf_node_unregister(cur->node, pNode);
 		gf_free(cur);
 	}
 	par->children = NULL;
