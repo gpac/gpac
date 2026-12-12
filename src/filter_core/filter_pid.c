@@ -8348,6 +8348,7 @@ void gf_filter_pid_send_event_downstream(GF_FSTask *task)
 		}
 		for (i=0; i<pid->num_destinations && do_reset; i++) {
 			GF_FilterPidInst *pidi = gf_list_get(pid->destinations, i);
+			if (!pidi || !pidi->filter) continue;
 			pidi->last_clock_type = 0;
 
 			if (!pidi->discard_packets) {
