@@ -331,6 +331,7 @@ static void gf_scene_on_node_destroyed(void *_is, GF_Node *node)
 {
 	u32 i;
 	GF_ObjectManager* odm;
+	GF_MediaObject *mo;
 	GF_Scene* scene = (GF_Scene*)_is;
 	if (!scene) return;
 
@@ -342,6 +343,10 @@ static void gf_scene_on_node_destroyed(void *_is, GF_Node *node)
 		if (odm->mo)
 			gf_mo_event_target_remove_by_node(odm->mo, node);
 	}
+
+	i = 0;
+	while ((mo = (GF_MediaObject*)gf_list_enum(scene->scene_objects, &i)))
+		gf_mo_event_target_remove_by_node(mo, node);
 
 	gf_sc_node_destroy(scene->compositor, node, NULL);
 }
