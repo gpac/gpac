@@ -1343,7 +1343,7 @@ GF_Node *gf_sg_new_base_node()
 GF_EXPORT
 u32 gf_node_get_tag(GF_Node*p)
 {
-	if (!p) return (u32)-1;
+	if (!p || ((size_t) p & (sizeof(void *) - 1))) return (u32)-1;
 	return p->sgprivate->tag;
 }
 GF_EXPORT
