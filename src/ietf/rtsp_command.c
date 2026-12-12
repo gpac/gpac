@@ -31,6 +31,9 @@
 #include <gpac/token.h>
 #include <gpac/base_coding.h>
 
+//in rtsp_common.c
+u32 gf_rtsp_parse_content_length(const char *value, u32 len);
+
 GF_EXPORT
 GF_RTSPCommand *gf_rtsp_command_new()
 {
@@ -400,7 +403,7 @@ void gf_rtsp_set_command_value(GF_RTSPCommand *com, char *Header, char *Value)
 	else if (!stricmp(Header, "Cache-Control")) com->Cache_Control = gf_strdup(Value);
 	else if (!stricmp(Header, "Conference")) com->Conference = gf_strdup(Value);
 	else if (!stricmp(Header, "Connection")) com->Connection = gf_strdup(Value);
-	else if (!stricmp(Header, "Content-Length")) sscanf(Value, "%u", &com->Content_Length);
+	else if (!stricmp(Header, "Content-Length")) com->Content_Length = gf_rtsp_parse_content_length(Value, (u32) strlen(Value));
 	else if (!stricmp(Header, "CSeq")) sscanf(Value, "%u", &com->CSeq);
 	else if (!stricmp(Header, "From")) com->From = gf_strdup(Value);
 	else if (!stricmp(Header, "Proxy_Authorization")) com->Proxy_Authorization = gf_strdup(Value);
@@ -471,7 +474,8 @@ GF_Err RTSP_ParseCommandHeader(GF_RTSPSession *sess, GF_RTSPCommand *com, u32 Bo
 
 	com->StatusCode = NC_RTSP_OK;
 
-	return gf_rtsp_parse_header(buffer + ret, Size - ret, BodyStart, com, NULL);
+	//BodyStart is relative to the start of the message, make it relative to the header lines
+	return gf_rtsp_parse_header(buffer + ret, Size - ret, (BodyStart > (u32) ret) ? (BodyStart - (u32) ret) : 0, com, NULL);
 }
 
 char *RTSP_DEFINED_METHODS[] =
@@ -494,7 +498,7 @@ GF_EXPORT
 GF_Err gf_rtsp_get_command(GF_RTSPSession *sess, GF_RTSPCommand *com)
 {
 	GF_Err e;
-	u32 BodyStart, size, com_buf_size;
+	u32 BodyStart, size, com_buf_size, msg_avail, buf_size;
 	if (!sess || !com) return GF_BAD_PARAM;
 
 	//reset the command
@@ -524,35 +528,58 @@ GF_Err gf_rtsp_get_command(GF_RTSPSession *sess, GF_RTSPCommand *com)
 	e = gf_rtsp_read_reply(sess);
 	if (e) goto exit;
 
+	if (sess->CurrentPos >= sess->CurrentSize) {
+		e = GF_IP_NETWORK_EMPTY;
+		goto exit;
+	}
 	gf_rtsp_get_body_info(sess, &BodyStart, &size, GF_FALSE);
 	com_buf_size=0;
+	buf_size = sess->CurrentSize;
+	msg_avail = sess->CurrentSize - sess->CurrentPos;
 	if (sess->tunnel_mode==RTSP_HTTP_SERVER) {
 		//no body start, this means no '=' at the end of the base64 string, assume we got the entire message
-		if (!BodyStart) BodyStart = sess->CurrentSize - sess->CurrentPos;
+		if (!BodyStart || (BodyStart > msg_avail)) BodyStart = msg_avail;
 		com_buf_size = BodyStart;
 		u32 dsize = gf_base64_decode(sess->tcp_buffer+sess->CurrentPos, BodyStart, sess->tcp_buffer+sess->CurrentPos, BodyStart);
+		if (dsize >= BodyStart) dsize = 0;
 		sess->tcp_buffer[sess->CurrentPos + dsize] = 0;
+		//the decoded message is smaller than its base64 version: restrict parsing to the decoded data
+		//but keep any data following it in the buffer
+		msg_avail = dsize;
+		sess->CurrentSize = sess->CurrentPos + dsize;
 		gf_rtsp_get_body_info(sess, &BodyStart, &size, GF_TRUE);
+		//no end of header or invalid content length in the decoded message
+		if (!BodyStart || (size == 0xFFFFFFFF)) {
+			sess->CurrentSize = buf_size;
+			e = GF_NON_COMPLIANT_BITSTREAM;
+			goto reset_buffer;
+		}
 	}
 
 	GF_LOG(GF_LOG_INFO, GF_LOG_RTP, ("[RTSP] Got Command:\n%s\n", sess->tcp_buffer+sess->CurrentPos));
 
 	e = RTSP_ParseCommandHeader(sess, com, BodyStart);
-	//before returning an error we MUST reset the TCP buffer
+	sess->CurrentSize = buf_size;
 
 	//copy the body if any
 	if (!e && com->Content_Length) {
-		u32 rsp_size = sess->CurrentSize - sess->CurrentPos;
-		if (rsp_size < com->Content_Length) {
-			GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSP] Invalid content length %u - Response was: \n%s\n", com->Content_Length, sess->tcp_buffer+sess->CurrentPos));
+		if (!BodyStart || (BodyStart > msg_avail) || (com->Content_Length > msg_avail - BodyStart)) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSP] Invalid content length %u - Command was: \n%s\n", com->Content_Length, sess->tcp_buffer+sess->CurrentPos));
 			e = GF_NON_COMPLIANT_BITSTREAM;
-			goto exit;
+		} else {
+			com->body = (char *) gf_malloc(sizeof(char) * (com->Content_Length));
+			if (!com->body) e = GF_OUT_OF_MEM;
+			else memcpy(com->body, sess->tcp_buffer+sess->CurrentPos + BodyStart, com->Content_Length);
 		}
-		com->body = (char *) gf_malloc(sizeof(char) * (com->Content_Length));
-		memcpy(com->body, sess->tcp_buffer+sess->CurrentPos + BodyStart, com->Content_Length);
 	}
-	//reset TCP buffer
-	if (!com_buf_size) com_buf_size = BodyStart + com->Content_Length;
+	if (!e) {
+		if (!com_buf_size) com_buf_size = BodyStart + com->Content_Length;
+		if (!com_buf_size || (com_buf_size > sess->CurrentSize - sess->CurrentPos)) e = GF_NON_COMPLIANT_BITSTREAM;
+	}
+	//malformed message: we cannot resync on the next message, reset the TCP buffer
+	if (e) goto reset_buffer;
+
+	//consume message
 	sess->CurrentPos += com_buf_size;
 
 	if (!sess->CSeq && !sess->HTTP_Cookie //first request , cookie not set
@@ -630,6 +657,11 @@ GF_Err gf_rtsp_get_command(GF_RTSPSession *sess, GF_RTSPCommand *com)
 			sess->http = NULL;
 		}
 	}
+	goto exit;
+
+reset_buffer:
+	sess->CurrentPos = sess->CurrentSize = 0;
+	sess->tcp_buffer[0] = 0;
 
 exit:
 	return e;

@@ -29,6 +29,7 @@
 
 #include <gpac/token.h>
 
+#define RTSP_INVALID_CONTENT_LENGTH	0xFFFFFFFF
 
 GF_Err gf_rtsp_read_reply(GF_RTSPSession *sess)
 {
@@ -36,17 +37,31 @@ GF_Err gf_rtsp_read_reply(GF_RTSPSession *sess)
 	u32 res, body_size = 0;
 	u32 BodyStart = 0;
 
+	if (!sess || !sess->tcp_buffer) return GF_BAD_PARAM;
+
 	//fetch more data on the socket if needed
 	while (1) {
+		if (sess->CurrentPos > sess->CurrentSize) {
+			sess->CurrentPos = sess->CurrentSize = 0;
+			sess->tcp_buffer[0] = 0;
+			BodyStart = 0;
+		}
 		//Locate header / body
 		if (!BodyStart) gf_rtsp_get_body_info(sess, &BodyStart, &body_size, GF_FALSE);
 
 		if (BodyStart) {
 			//enough data
 			res = sess->CurrentSize - sess->CurrentPos;
-			if (!body_size || (res >= body_size + BodyStart)) {
+			if (!body_size || ((res >= BodyStart) && ((res - BodyStart) >= body_size))) {
 				//done
 				break;
+			}
+			//message cannot fit in our buffer (or invalid content length), drop it
+			if ((BodyStart > sess->SockBufferSize) || (body_size > sess->SockBufferSize - BodyStart)) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSP] Invalid or too large content length %u (buffer size %u), discarding message\n", body_size, sess->SockBufferSize));
+				sess->CurrentPos = sess->CurrentSize = 0;
+				sess->tcp_buffer[0] = 0;
+				return GF_BUFFER_TOO_SMALL;
 			}
 		}
 		//this is the tricky part: if we do NOT have a body start -> we refill
@@ -63,48 +78,74 @@ GF_Err gf_rtsp_read_reply(GF_RTSPSession *sess)
 	return GF_OK;
 }
 
+u32 gf_rtsp_parse_content_length(const char *value, u32 len);
+
+/*parses a Content-Length value of at most len bytes: decimal digits, optionally surrounded by spaces or tabs, ending with CR, LF, NUL or len.
+Returns RTSP_INVALID_CONTENT_LENGTH for empty, negative, malformed or out of range values, so that the message is refused*/
+u32 gf_rtsp_parse_content_length(const char *value, u32 len)
+{
+	u32 i = 0, v = 0, nb_digits = 0;
+
+	if (!value) return RTSP_INVALID_CONTENT_LENGTH;
+	while ((i<len) && ((value[i]==' ') || (value[i]=='\t'))) i++;
+	while ((i<len) && (value[i]>='0') && (value[i]<='9')) {
+		u32 d = (u32) (value[i] - '0');
+		//value does not fit on 32 bits
+		if (v > (0xFFFFFFFF - d) / 10) return RTSP_INVALID_CONTENT_LENGTH;
+		v = v*10 + d;
+		nb_digits++;
+		i++;
+	}
+	if (!nb_digits) return RTSP_INVALID_CONTENT_LENGTH;
+	while ((i<len) && ((value[i]==' ') || (value[i]=='\t'))) i++;
+	if ((i<len) && (value[i]!='\r') && (value[i]!='\n') && (value[i]!=0)) return RTSP_INVALID_CONTENT_LENGTH;
+	return v;
+}
+
 void gf_rtsp_get_body_info(GF_RTSPSession *sess, u32 *body_start, u32 *body_size, Bool skip_tunnel)
 {
 	s32 start;
-	Bool is_post=GF_FALSE;
+	u32 avail, hdr_end, pos;
+	Bool found = GF_FALSE;
 	char *buffer;
-	char *cl_str;
 
 	*body_start = *body_size = 0;
+	if (!sess || !sess->tcp_buffer || (sess->CurrentPos >= sess->CurrentSize)) return;
 
+	avail = sess->CurrentSize - sess->CurrentPos;
 	buffer = sess->tcp_buffer + sess->CurrentPos;
 	if (!skip_tunnel && (sess->tunnel_mode==RTSP_HTTP_SERVER)) {
-		start = gf_token_find(buffer, 0, sess->CurrentSize - sess->CurrentPos, "=");
+		start = gf_token_find(buffer, 0, avail, "=");
 		if (start<=0) return;
 		*body_start = start + 1;
-		if (buffer[start+1]=='=')
+		if (((u32) (start + 1) < avail) && (buffer[start+1]=='='))
 			*body_start += 1;
 		return;
-	} else {
-		start = gf_token_find(buffer, 0, sess->CurrentSize - sess->CurrentPos, "\r\n\r\n");
-		if (start<=0) return;
-		//if found add the 2 "\r\n" and parse it
-		*body_start = start + 4;
 	}
-	if (!strncmp(buffer, "POST ", 5)) {
-		is_post = GF_TRUE;
-	}
+	start = gf_token_find(buffer, 0, avail, "\r\n\r\n");
+	if (start<=0) return;
+	//if found add the 2 "\r\n" and parse it
+	*body_start = start + 4;
 
-	//get the content length
-	cl_str = strstr(buffer, "Content-Length: ");
-	if (!cl_str) cl_str = strstr(buffer, "Content-length: ");
+	//no body expected for POST (HTTP tunnel)
+	if (!strncmp(buffer, "POST ", 5)) return;
 
-	if (cl_str) {
-		char *sep;
-		cl_str += 16;
-		sep = strchr(cl_str, '\r');
-		if (sep) {
-			sep[0] = 0;
-			*body_size = atoi(cl_str);
-			sep[0] = '\r';
+	//get the content length: only look at header lines, i.e. after the first line and before the empty line
+	hdr_end = (u32) start;
+	pos = 0;
+	while ((pos < hdr_end) && (buffer[pos] != '\n')) pos++;
+	while (pos < hdr_end) {
+		//skip '\n'
+		pos++;
+		if ((hdr_end - pos > 14) && !strnicmp(buffer+pos, "Content-Length", 14) && (buffer[pos+14]==':')) {
+			u32 cl = gf_rtsp_parse_content_length(buffer+pos+15, hdr_end - pos - 15);
+			//conflicting values, refuse the message
+			if (found && (cl != *body_size)) cl = RTSP_INVALID_CONTENT_LENGTH;
+			*body_size = cl;
+			found = GF_TRUE;
 		}
+		while ((pos < hdr_end) && (buffer[pos] != '\n')) pos++;
 	}
-	if (is_post) *body_size = 0;
 }
 
 
@@ -112,28 +153,43 @@ GF_Err gf_rtsp_refill_buffer(GF_RTSPSession *sess)
 {
 	GF_Err e;
 	u32 res;
-	char *ptr;
 
 	if (!sess) return GF_BAD_PARAM;
 	if (!sess->connection) return GF_IP_NETWORK_EMPTY;
 
+	if (sess->CurrentPos >= sess->CurrentSize) {
+		sess->CurrentPos = sess->CurrentSize = 0;
+		return gf_rtsp_fill_buffer(sess);
+	}
+
+	//move pending data at the beginning of the buffer
 	res = sess->CurrentSize - sess->CurrentPos;
-	if (!res) return gf_rtsp_fill_buffer(sess);
-
-	ptr = (char *)gf_malloc(sizeof(char) * res);
-	memcpy(ptr, sess->tcp_buffer + sess->CurrentPos, res);
-	memcpy(sess->tcp_buffer, ptr, res);
-	gf_free(ptr);
-
+	if (sess->CurrentPos > 0) memmove(sess->tcp_buffer, sess->tcp_buffer + sess->CurrentPos, res);
 	sess->CurrentPos = 0;
 	sess->CurrentSize = res;
+	sess->tcp_buffer[sess->CurrentSize] = 0;
+
+	//buffer is full and the message is still not complete, it will never fit: drop it
+	if (sess->CurrentSize >= sess->SockBufferSize) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSP] Message larger than buffer size %u, discarding\n", sess->SockBufferSize));
+		sess->CurrentPos = sess->CurrentSize = 0;
+		sess->tcp_buffer[0] = 0;
+		return GF_BUFFER_TOO_SMALL;
+	}
 
 	//now read from current pos
-	e = gf_rstp_do_read_sock(sess, sess->connection, sess->tcp_buffer + sess->CurrentSize, sess->SockBufferSize - sess->CurrentSize, &res);
+	res = 0;
+	e = gf_rstp_do_read_sock(sess, (sess->tunnel_mode==RTSP_HTTP_SERVER) ? sess->http : sess->connection, sess->tcp_buffer + sess->CurrentSize, sess->SockBufferSize - sess->CurrentSize, &res);
 
 	if (!e) {
-		sess->CurrentSize += res;
+		if (res > sess->SockBufferSize - sess->CurrentSize) {
+			sess->CurrentPos = sess->CurrentSize = 0;
+			e = GF_IO_ERR;
+		} else {
+			sess->CurrentSize += res;
+		}
 	}
+	sess->tcp_buffer[sess->CurrentSize] = 0;
 	return e;
 }
 
@@ -143,6 +199,9 @@ GF_Err gf_rtsp_fill_buffer(GF_RTSPSession *sess)
 
 	if (!sess->connection) return GF_IP_NETWORK_EMPTY;
 
+	if (sess->CurrentPos > sess->CurrentSize) {
+		sess->CurrentPos = sess->CurrentSize = 0;
+	}
 	if (sess->CurrentSize == sess->CurrentPos) {
 		if (sess->tunnel_mode==RTSP_HTTP_SERVER) {
 			e = gf_rstp_do_read_sock(sess, sess->http, sess->tcp_buffer, sess->SockBufferSize, &sess->CurrentSize);
@@ -150,8 +209,9 @@ GF_Err gf_rtsp_fill_buffer(GF_RTSPSession *sess)
 			e = gf_rstp_do_read_sock(sess, sess->connection, sess->tcp_buffer, sess->SockBufferSize, &sess->CurrentSize);
 		}
 		sess->CurrentPos = 0;
-		sess->tcp_buffer[sess->CurrentSize] = 0;
+		if (!e && (sess->CurrentSize > sess->SockBufferSize)) e = GF_IO_ERR;
 		if (e) sess->CurrentSize = 0;
+		sess->tcp_buffer[sess->CurrentSize] = 0;
 	} else if (!sess->CurrentSize) e = GF_IP_NETWORK_EMPTY;
 	return e;
 }
@@ -269,7 +329,7 @@ GF_Err gf_rtsp_parse_header(u8 *buffer, u32 BufferSize, u32 BodyStart, GF_RTSPCo
 			if (Pos <= 0) {
 				HeaderLine = 2;
 			} else {
-				if (sizeof(ValBuf)-strlen(ValBuf) < strlen(temp)+2)
+				if (sizeof(ValBuf)-strlen(ValBuf) < strlen(temp)+3)
 					return GF_REMOTE_SERVICE_ERROR;
 				//n-line value - append
 				gf_strcat(ValBuf, "\r\n");
@@ -289,11 +349,16 @@ GF_Err gf_rtsp_parse_header(u8 *buffer, u32 BufferSize, u32 BodyStart, GF_RTSPCo
 		//done with the header
 		if ( (HeaderLine == 2) || ((u32) LinePos >= BodyStart) ) return GF_OK;
 
-		//process current line
+		//process current line - a header name not fitting in our buffer is not a known header, ignore it rather than truncating it
+		if (strlen(temp) >= sizeof(HeaderBuf)) {
+			HeaderBuf[0] = 0;
+			ValBuf[0] = 0;
+			continue;
+		}
 		gf_strcpy(HeaderBuf, temp);
 
 		//skip ':'
-		Pos += 1;
+		if (LineBuffer[Pos] == ':') Pos += 1;
 		//a server should normally reply with a space, but check it
 		if (LineBuffer[Pos] == ' ') Pos += 1;
 		/*!! empty value !! - DSS may send these for CSeq if something goes wrong*/
