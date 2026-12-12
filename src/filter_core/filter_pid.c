@@ -31,6 +31,8 @@
 void jsfs_on_filter_pid_reconfig(GF_Filter *new_filter);
 #endif
 static void free_evt(GF_FilterEvent *evt);
+void task_canceled(GF_FSTask *task);
+static void gf_filter_pid_inst_swap_delete_task(GF_FSTask *task);
 
 static void pcki_del(GF_FilterPacketInstance *pcki)
 {
@@ -104,6 +106,17 @@ void gf_filter_pid_inst_del(GF_FilterPidInst *pidinst)
 
 void gf_filter_pid_inst_check_delete(GF_FilterPidInst *pidinst)
 {
+	if (pidinst->filter) {
+		u32 i, count;
+		gf_mx_p(pidinst->filter->tasks_mx);
+		count = gf_fq_count(pidinst->filter->tasks);
+		for (i=0; i<count; i++) {
+			GF_FSTask *task = gf_fq_get(pidinst->filter->tasks, i);
+			if ((task->run_task == gf_filter_pid_inst_swap_delete_task) && (task->udta == pidinst))
+				task->run_task = task_canceled;
+		}
+		gf_mx_v(pidinst->filter->tasks_mx);
+	}
 	//we posted a configure_task_discard on this PID, mark as "to be destroyed" and let thet task destroy the pid
 	if (pidinst->discard_inputs==GF_PIDI_DISCARD_RCFG) {
 		pidinst->discard_inputs = GF_PIDI_DISCARD_RCFG_DELETE;
