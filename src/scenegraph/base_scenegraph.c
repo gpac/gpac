@@ -558,11 +558,12 @@ restart:
 		gf_sg_proto_del(p);
 	}
 	/*unregistered protos are owned by the commands that declared them (new_proto_list);
-	  gf_sg_command_del frees them.  Null out parent_graph so gf_sg_proto_del can detect
+	  gf_sg_command_del frees them.  Detach both parent links so later PROTO teardown knows
 	  that the graph is already gone, then drop the non-owning references from the list.*/
 	while (gf_list_count(sg->unregistered_protos)) {
 		GF_Proto *p = (GF_Proto *)gf_list_get(sg->unregistered_protos, 0);
 		p->parent_graph = NULL;
+		if (p->sub_graph) p->sub_graph->parent_scene = NULL;
 		gf_list_rem(sg->unregistered_protos, 0);
 	}
 
