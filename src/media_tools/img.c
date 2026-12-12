@@ -560,6 +560,10 @@ GF_Err gf_img_png_dec(u8 *png, u32 png_size, u32 *width, u32 *height, u32 *pixel
 void gf_png_write(png_structp png, png_bytep data, png_size_t size)
 {
 	GFpng *p = (GFpng *)png_get_io_ptr(png);
+	if ((p->pos > p->size) || (size > (png_size_t)(p->size - p->pos))) {
+		png_error(png, "PNG output exceeds destination buffer capacity");
+		return;
+	}
 	memcpy(p->buffer+p->pos, data, sizeof(char)*size);
 	p->pos += (u32) size;
 }
@@ -634,6 +638,7 @@ GF_Err gf_img_png_enc(u8 *data, u32 width, u32 height, s32 stride, u32 pixel_for
 
 	udta.buffer = dst;
 	udta.pos = 0;
+	udta.size = *dst_size;
 	png_set_write_fn(png_ptr, &udta, gf_png_write, gf_png_flush);
 
 	png_set_IHDR(png_ptr, info_ptr, width, height, 8, type, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
