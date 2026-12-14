@@ -568,10 +568,10 @@ static GF_Err ffenc_process_video(GF_Filter *filter, struct _gf_ffenc_ctx *ctx)
 			ctx->nb_forced=1;
 		} else {
 			u64 ts_diff = cts - ctx->orig_ts;
-			if (ts_diff * ctx->fintra.den >= ctx->nb_forced * ctx->fintra.num * ctx->timescale) {
+			if (ts_diff * ctx->fintra.den >= (u64) ctx->nb_forced * ctx->fintra.num * ctx->timescale) {
 				force_intra = 1;
 				ctx->nb_forced++;
-				GF_LOG(GF_LOG_INFO, GF_LOG_CODEC, ("[FFEnc] Forcing IDR at frame %d (CTS %d / %d)\n", ctx->nb_frames_in, cts, ctx->timescale));
+				GF_LOG(GF_LOG_INFO, GF_LOG_CODEC, ("[FFEnc] Forcing IDR at frame %d (CTS "LLU" / %u)\n", ctx->nb_frames_in, cts, ctx->timescale));
 			}
 		}
 	}
