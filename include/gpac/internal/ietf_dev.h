@@ -374,8 +374,7 @@ GF_RTSPTransport *gf_rtsp_transport_parse(u8 *buffer);
 GF_Err gf_rtsp_parse_header(u8 *buffer, u32 BufferSize, u32 BodyStart, GF_RTSPCommand *com, GF_RTSPResponse *rsp);
 void gf_rtsp_set_command_value(GF_RTSPCommand *com, char *Header, char *Value);
 void gf_rtsp_set_response_value(GF_RTSPResponse *rsp, char *Header, char *Value);
-
-
+u32 gf_rtsp_parse_content_length(const char *value, u32 len);
 
 
 

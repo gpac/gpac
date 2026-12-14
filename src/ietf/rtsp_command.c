@@ -31,9 +31,6 @@
 #include <gpac/token.h>
 #include <gpac/base_coding.h>
 
-//in rtsp_common.c
-u32 gf_rtsp_parse_content_length(const char *value, u32 len);
-
 GF_EXPORT
 GF_RTSPCommand *gf_rtsp_command_new()
 {

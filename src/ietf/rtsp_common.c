@@ -78,8 +78,6 @@ GF_Err gf_rtsp_read_reply(GF_RTSPSession *sess)
 	return GF_OK;
 }
 
-u32 gf_rtsp_parse_content_length(const char *value, u32 len);
-
 /*parses a Content-Length value of at most len bytes: decimal digits, optionally surrounded by spaces or tabs, ending with CR, LF, NUL or len.
 Returns RTSP_INVALID_CONTENT_LENGTH for empty, negative, malformed or out of range values, so that the message is refused*/
 u32 gf_rtsp_parse_content_length(const char *value, u32 len)
