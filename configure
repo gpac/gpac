@@ -3307,12 +3307,10 @@ fi
 
 if test "$has_vorbis" != "no" ; then
     echo "#define GPAC_HAS_VORBIS" >> $TMPH
-    echo "#define GPAC_EXTERNAL_LIBOGG" >> $TMPH
 fi
 
 if test "$has_theora" != "no" ; then
     echo "#define GPAC_HAS_THEORA" >> $TMPH
-    echo "#define GPAC_EXTERNAL_LIBOGG" >> $TMPH
 fi
 
 if test "$has_ffmpeg" != "no"; then
