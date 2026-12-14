@@ -201,6 +201,8 @@ unittest(rtsp_merge_tunnel_buffer_keeps_trailing_nul)
 	assert_equal(sess->SockBufferSize, RTSP_UT_BUFFER_SIZE, "%u");
 
 	//pre-fill the POST session with more pending data than the session buffer
+	e = gf_rtsp_set_buffer_size(post_sess, sess->SockBufferSize + 100);
+	assert_equal(e, GF_OK, "%d");
 	for (i = 0; i < sess->SockBufferSize + 100; i++) {
 		post_sess->tcp_buffer[i] = (u8) (i & 0xff);
 	}
