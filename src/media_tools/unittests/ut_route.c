@@ -108,7 +108,7 @@ static Bool ut_route_open(UTRouteCtx *ctx)
 	if (!ctx->dmx) return GF_FALSE;
 	gf_route_dmx_set_reorder(ctx->dmx, GF_FALSE, 0);
 	ctx->peer = gf_sk_new(GF_SOCK_TYPE_UDP);
-	if (!ctx->peer || gf_sk_bind(ctx->peer, NULL, 0, "127.0.0.1", port, GF_SOCK_IS_SENDER)) return GF_FALSE;
+	if (!ctx->peer || gf_sk_bind(ctx->peer, "0.0.0.0", 0, "127.0.0.1", port, GF_SOCK_IS_SENDER)) return GF_FALSE;
 
 	//service signaling: TSI 0, TOI with the S-TSID and MPD bits
 	ctx->quiet = GF_TRUE;
