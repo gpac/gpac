@@ -543,7 +543,7 @@ GF_Err gf_rtsp_get_command(GF_RTSPSession *sess, GF_RTSPCommand *com)
 	//copy the body if any
 	if (!e && com->Content_Length) {
 		u32 rsp_size = sess->CurrentSize - sess->CurrentPos;
-		if (rsp_size < com->Content_Length) {
+		if ((com->Content_Length > rsp_size) || (BodyStart > rsp_size - com->Content_Length)) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_RTP, ("[RTSP] Invalid content length %u - Response was: \n%s\n", com->Content_Length, sess->tcp_buffer+sess->CurrentPos));
 			e = GF_NON_COMPLIANT_BITSTREAM;
 			goto exit;
@@ -553,6 +553,11 @@ GF_Err gf_rtsp_get_command(GF_RTSPSession *sess, GF_RTSPCommand *com)
 	}
 	//reset TCP buffer
 	if (!com_buf_size) com_buf_size = BodyStart + com->Content_Length;
+	//sanity check: body start + length must fit within the buffered data
+	if (com_buf_size > sess->CurrentSize - sess->CurrentPos) {
+		e = GF_NON_COMPLIANT_BITSTREAM;
+		goto exit;
+	}
 	sess->CurrentPos += com_buf_size;
 
 	if (!sess->CSeq && !sess->HTTP_Cookie //first request , cookie not set
