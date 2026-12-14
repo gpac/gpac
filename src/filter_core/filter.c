@@ -2084,10 +2084,16 @@ skip_date:
 				GF_LOG(GF_LOG_WARNING, GF_LOG_FILTER, ("Argument %s of filter %s is restricted to %s by system-wide configuration, ignoring\n", szArg, filter->freg->name, restricted));
 			} else {
 				GF_PropertyValue argv;
+				// Preserve bare and negated arguments for enums extending a boolean.
+				Bool bool_enum = (save_a->arg_type == GF_PROP_UINT) && save_a->min_max_enum
+					&& (!strcmp(save_a->min_max_enum, "false|true") || !strncmp(save_a->min_max_enum, "false|true|", 11));
+				if (bool_enum && !value) value = "true";
 				argv = gf_filter_parse_prop_solve_env_var(filter->session, filter, (save_a->flags & GF_FS_ARG_META) ? GF_PROP_STRING : save_a->arg_type, save_a->arg_name, value, save_a->min_max_enum);
 
 				if (reverse_bool && (argv.type==GF_PROP_BOOL))
 					argv.value.boolean = !argv.value.boolean;
+				else if (reverse_bool && bool_enum && (argv.type==GF_PROP_UINT) && (argv.value.uint<=1))
+					argv.value.uint = !argv.value.uint;
 
 				if (argv.type != GF_PROP_FORBIDDEN) {
 					if (!for_script && (save_a->offset_in_private>=0)) {
