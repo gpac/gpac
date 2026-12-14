@@ -290,7 +290,11 @@ ALL_LIBS+=$(LIBGPAC_LDFLAGS) $(EXTRALIBS)
 
 ifeq ($(STATIC_MODULES),yes)
 ifneq ($(CONFIG_OPENHEVC),no)
+ifeq ($(CONFIG_DARWIN),yes)
+ALL_LIBS+=$(openhevc_ldflags)
+else
 ALL_LIBS+=$(openhevc_ldflags) -Wl,-Bsymbolic
+endif
 endif
 endif
 

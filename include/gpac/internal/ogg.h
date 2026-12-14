@@ -27,8 +27,57 @@
 
 #ifndef GPAC_DISABLE_OGG
 
+#ifdef GPAC_EXTERNAL_LIBOGG
+#include <ogg/ogg.h>
+#else
+
 /*DON'T CLASH WITH OFFICIAL OGG IF ALREADY INCLUDED*/
 #ifndef _OGG_H
+
+/*
+ * Native MSVC builds use the bundled Ogg symbols for their legacy codec
+ * libraries. Keep the namespace for builds using external codec dependencies.
+ */
+#if !defined(_MSC_VER) || defined(GPAC_HAVE_CONFIG_H)
+#define oggpack_readinit         gf_oggpack_readinit
+#define oggpackB_readinit        gf_oggpackB_readinit
+#define oggpack_adv              gf_oggpack_adv
+#define oggpack_read             gf_oggpack_read
+#define oggpackB_read            gf_oggpackB_read
+#define ogg_page_version         gf_ogg_page_version
+#define ogg_page_continued       gf_ogg_page_continued
+#define ogg_page_bos             gf_ogg_page_bos
+#define ogg_page_eos             gf_ogg_page_eos
+#define ogg_page_granulepos      gf_ogg_page_granulepos
+#define ogg_page_serialno        gf_ogg_page_serialno
+#define ogg_page_pageno          gf_ogg_page_pageno
+#define ogg_stream_init          gf_ogg_stream_init
+#define ogg_stream_clear         gf_ogg_stream_clear
+#define ogg_page_checksum_set    gf_ogg_page_checksum_set
+#define ogg_stream_packetin      gf_ogg_stream_packetin
+#define ogg_stream_flush         gf_ogg_stream_flush
+#define ogg_stream_pageout       gf_ogg_stream_pageout
+#define ogg_sync_init            gf_ogg_sync_init
+#define ogg_sync_clear           gf_ogg_sync_clear
+#define ogg_sync_buffer          gf_ogg_sync_buffer
+#define ogg_sync_wrote           gf_ogg_sync_wrote
+#define ogg_sync_pageseek        gf_ogg_sync_pageseek
+#define ogg_sync_pageout         gf_ogg_sync_pageout
+#define ogg_stream_pagein        gf_ogg_stream_pagein
+#define ogg_stream_packetout     gf_ogg_stream_packetout
+#define ogg_stream_packetpeek    gf_ogg_stream_packetpeek
+
+#ifdef GPAC_CONFIG_WIN32
+#define oggpack_writeinit        gf_oggpack_writeinit
+#define oggpack_writetrunc       gf_oggpack_writetrunc
+#define oggpack_write            gf_oggpack_write
+#define oggpack_reset            gf_oggpack_reset
+#define oggpack_writeclear       gf_oggpack_writeclear
+#define oggpack_look             gf_oggpack_look
+#define oggpack_bytes            gf_oggpack_bytes
+#define oggpack_get_buffer       gf_oggpack_get_buffer
+#endif
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -207,7 +256,8 @@ void ogg_packet_clear(ogg_packet *op);
 
 #endif	/*_OGG_H*/
 
+#endif /* GPAC_EXTERNAL_LIBOGG */
+
 #endif /*GPAC_DISABLE_OGG*/
 
 #endif	/*_GF_OGG_H_*/
-
