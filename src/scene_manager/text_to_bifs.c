@@ -51,7 +51,7 @@ enum
 
 static GF_Err gf_text_guess_format(char *filename, u32 *fmt)
 {
-	char szLine[2048], szTest[10];
+	char szLine[2048], szTest[12];
 	u32 val;
 	FILE *test = gf_fopen(filename, "rt");
 	if (!test) return GF_URL_ERROR;
