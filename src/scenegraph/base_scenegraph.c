@@ -2531,6 +2531,7 @@ GF_Err gf_node_replace_child(GF_Node *node, GF_ChildNodeItem **container, s32 po
 		}
 		break;
 	}
+	if (!child->node) return GF_BAD_PARAM;
 #ifndef GPAC_DISABLE_VRML
 	tag = child->node->sgprivate->tag;
 #endif
