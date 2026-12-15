@@ -2202,7 +2202,7 @@ static JSValue js_sys_compress_ex(JSContext *ctx, JSValueConst this_val, int arg
 {
 	const u8 *data;
 	size_t data_size;
-	Bool use_gz=GF_FALSE;
+	GF_CompFraming cframing = GF_COMP_ZLIB;
 	u32 out_size=0;
 	u8 *out_ptr = NULL;
 	JSValue res;
@@ -2212,13 +2212,18 @@ static JSValue js_sys_compress_ex(JSContext *ctx, JSValueConst this_val, int arg
 	if (!data) return GF_JS_EXCEPTION(ctx);
 
 	if (argc>1) {
-		use_gz = JS_ToBool(ctx, argv[1]);
+		if (JS_IsBool(argv[1]))
+			cframing = JS_ToBool(ctx, argv[1]) ? GF_COMP_GZ : GF_COMP_ZLIB;
+		else {
+			if (JS_ToInt32(ctx, (s32*) &cframing, argv[1])) return GF_JS_EXCEPTION(ctx);
+			if (cframing<0 || cframing>GF_COMP_ZLIB) return GF_JS_EXCEPTION(ctx);
+		}
 	}
 
 	if (is_decomp) {
-		e = gf_gz_decompress_payload_ex((u8*) data, (u32) data_size, &out_ptr, &out_size, use_gz);
+		e = gf_gz_decompress_payload_ex((u8*) data, (u32) data_size, &out_ptr, &out_size, cframing);
 	} else {
-		e = gf_gz_compress_payload_ex((u8 **)&data, (u32) data_size, &out_size, 0, GF_FALSE, &out_ptr, use_gz);
+		e = gf_gz_compress_payload_ex((u8 **)&data, (u32) data_size, &out_size, 0, GF_FALSE, &out_ptr, cframing);
 	}
 
 	if (e) return js_throw_err(ctx, e);

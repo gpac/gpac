@@ -514,10 +514,10 @@ static GF_Err wcenc_process(GF_Filter *filter)
 					ctx->nb_forced=1;
 				} else {
 					u64 ts_diff = cts - ctx->orig_ts;
-					if (ts_diff * ctx->fintra.den >= ctx->nb_forced * ctx->fintra.num * 1000000) {
+					if (ts_diff * ctx->fintra.den >= (u64) ctx->nb_forced * ctx->fintra.num * 1000000) {
 						sap = 1;
 						ctx->nb_forced++;
-						GF_LOG(GF_LOG_INFO, GF_LOG_CODEC, ("[WebEnc] Forcing IDR at frame %d (CTS %d / 1000000)\n", ctx->nb_frames_in, cts));
+						GF_LOG(GF_LOG_INFO, GF_LOG_CODEC, ("[WebEnc] Forcing IDR at frame %d (CTS "LLU" / 1000000)\n", ctx->nb_frames_in, cts));
 					}
 				}
 			}

@@ -2292,7 +2292,7 @@ static void httpout_sess_io(void *usr_cbk, GF_NETIO_Parameter *parameter)
 				u32 comp_size=0;
 				//only compress text files
 				if (gf_utf8_is_legal(data, osize)
-					&& (gf_gz_compress_payload_ex((u8 **) &data, osize, &comp_size, 0, GF_FALSE, NULL, (content_encoding==1) ? GF_TRUE : GF_FALSE) == GF_OK)
+					&& (gf_gz_compress_payload_ex((u8 **) &data, osize, &comp_size, 0, GF_FALSE, NULL, (content_encoding==1) ? GF_COMP_GZ : GF_COMP_ZLIB) == GF_OK)
 				) {
 					sess->comp_data = data;
 					data = NULL;

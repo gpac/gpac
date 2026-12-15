@@ -183,7 +183,7 @@ u32 gf_base16_decode(u8 *in, u32 inSize, u8 *out, u32 outSize)
 #include <zlib.h>
 
 GF_EXPORT
-GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *max_size, u8 data_offset, Bool skip_if_larger, u8 **out_comp_data, Bool use_gz)
+GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *max_size, u8 data_offset, Bool skip_if_larger, u8 **out_comp_data, GF_CompFraming comp_mode)
 {
 	z_stream stream;
 	int err;
@@ -196,10 +196,12 @@ GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *max_size, u8 data
 	stream.zfree = (free_func)NULL;
 	stream.opaque = (voidpf)NULL;
 
-	if (use_gz) {
+	if (comp_mode==GF_COMP_GZ) {
 		err = deflateInit2(&stream, 9, Z_DEFLATED, 16+MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+	} else if (comp_mode==GF_COMP_ZLIB) {
+		err = deflateInit2(&stream, 9, Z_DEFLATED, MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
 	} else {
-		err = deflateInit(&stream, 9);
+		err = deflateInit2(&stream, 9, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
 	}
 
 	if (err != Z_OK) {
@@ -243,11 +245,11 @@ GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *max_size, u8 data
 GF_EXPORT
 GF_Err gf_gz_compress_payload(u8 **data, u32 data_len, u32 *max_size)
 {
-	return gf_gz_compress_payload_ex(data, data_len, max_size, 0, GF_FALSE, NULL, GF_FALSE);
+	return gf_gz_compress_payload_ex(data, data_len, max_size, 0, GF_FALSE, NULL, GF_COMP_RAW);
 }
 
 GF_EXPORT
-GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size, Bool use_gz)
+GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size, GF_CompFraming comp_mode)
 {
 	z_stream d_stream;
 	GF_Err e = GF_OK;
@@ -271,10 +273,12 @@ GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_dat
 	d_stream.next_out = (Bytef*) *uncompressed_data;
 	d_stream.avail_out = size;
 
-	if (use_gz) {
+	if (comp_mode==GF_COMP_GZ) {
 		err = inflateInit2(&d_stream, 16+MAX_WBITS);
+	} else if (comp_mode==GF_COMP_ZLIB) {
+		err = inflateInit2(&d_stream, MAX_WBITS);
 	} else {
-		err = inflateInit(&d_stream);
+		err = inflateInit2(&d_stream, -MAX_WBITS);
 	}
 
 	if (err == Z_OK) {
@@ -318,7 +322,7 @@ GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_dat
 GF_EXPORT
 GF_Err gf_gz_decompress_payload(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size)
 {
-	return gf_gz_decompress_payload_ex(data, data_len, uncompressed_data, out_size, GF_FALSE);
+	return gf_gz_decompress_payload_ex(data, data_len, uncompressed_data, out_size, GF_COMP_RAW);
 }
 
 #else
@@ -329,7 +333,7 @@ GF_Err gf_gz_decompress_payload(u8 *data, u32 data_len, u8 **uncompressed_data, 
 	return GF_NOT_SUPPORTED;
 }
 GF_EXPORT
-GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size, Bool no_hdr)
+GF_Err gf_gz_decompress_payload_ex(u8 *data, u32 data_len, u8 **uncompressed_data, u32 *out_size, GF_CompFraming comp_mode)
 {
 	*out_size = 0;
 	return GF_NOT_SUPPORTED;
@@ -340,7 +344,7 @@ GF_Err gf_gz_compress_payload(u8 **data, u32 data_len, u32 *max_size)
 	*max_size = 0;
 	return GF_NOT_SUPPORTED;
 }
-GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *max_size, u8 data_offset, Bool skip_if_larger, u8 **out_comp_data, Bool no_header)
+GF_Err gf_gz_compress_payload_ex(u8 **data, u32 data_len, u32 *max_size, u8 data_offset, Bool skip_if_larger, u8 **out_comp_data, GF_CompFraming comp_mode)
 {
 	*max_size = 0;
 	return GF_NOT_SUPPORTED;

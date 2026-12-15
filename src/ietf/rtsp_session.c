@@ -1340,7 +1340,7 @@ GF_Err gf_rtsp_merge_tunnel(GF_RTSPSession *sess, GF_RTSPSession *post_sess)
 		u32 remain = post_sess->CurrentSize - post_sess->CurrentPos;
 		if (sess->CurrentSize + remain > sess->SockBufferSize) {
 			sess->SockBufferSize = sess->CurrentSize + remain;
-			sess->tcp_buffer = gf_realloc(sess->tcp_buffer, sess->SockBufferSize);
+			sess->tcp_buffer = gf_realloc(sess->tcp_buffer, sess->SockBufferSize + 1); //trailing 0
 			if (!sess->tcp_buffer) return GF_OUT_OF_MEM;
 		}
 		memcpy(sess->tcp_buffer+sess->CurrentPos, buf, remain);
