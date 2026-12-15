@@ -123,7 +123,31 @@ unittest(av1_annexb_partial_temporal_unit)
 #endif
 }
 
+unittest(av1_obu_header_forbidden_bit_keeps_alignment)
+{
+	//OBU header with obu_forbidden_bit set: forbidden=1, type=1 (sequence header), has_size_field=1,
+	//followed by a one-byte leb128 OBU size
+	u8 obu[] = { 0x8A, 0x05 };
+	ObuType obu_type = 0;
+	Bool ext_flag = GF_FALSE, has_size = GF_FALSE;
+	u8 tid = 0, sid = 0;
+	GF_BitStream *bs = gf_bs_new(obu, sizeof(obu), GF_BITSTREAM_READ);
+	assert_not_null(bs);
+
+	GF_Err e = gf_av1_parse_obu_header(bs, &obu_type, &ext_flag, &has_size, &tid, &sid);
+	check_true(e == GF_NON_COMPLIANT_BITSTREAM);
+	//callers such as the OBU rewriter read the leb128 size right after the header:
+	//before the fix the bitstream was left one bit into the header byte, and gf_bs_read_u8()
+	//aborted the process with a fatal assert
+	check_true(gf_bs_is_align(bs));
+	check_true(gf_bs_get_position(bs) == 1);
+	check_true(obu_type == OBU_SEQUENCE_HEADER);
+	check_true(has_size);
+	gf_bs_del(bs);
+}
+
 #else
 unittest_disabled(avc_pps_weighted_bipred_idc, "AV parsers disabled")
 unittest_disabled(av1_annexb_partial_temporal_unit, "AV parsers disabled")
+unittest_disabled(av1_obu_header_forbidden_bit_keeps_alignment, "AV parsers disabled")
 #endif // !defined(GPAC_DISABLE_AV_PARSERS)
