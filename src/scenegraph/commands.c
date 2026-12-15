@@ -648,6 +648,8 @@ GF_Err gf_sg_command_apply(GF_SceneGraph *graph, GF_Command *com, Double time_of
 			}
 		} else {
 			GF_ChildNodeItem *prev;
+			/*value (possibly from another node's field via BY node.field) must match the target field type*/
+			if (value.fieldType != field.fieldType) return GF_NON_COMPLIANT_BITSTREAM;
 			switch (field.fieldType) {
 			case GF_SG_VRML_SFNODE:
 			{

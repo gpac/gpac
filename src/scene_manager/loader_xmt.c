@@ -2157,6 +2157,19 @@ static GF_Node *xmt_parse_element(GF_XMTParser *parser, char *name, const char *
 				container.fieldType = GF_SG_VRML_UNKNOWN;
 			}
 		}
+		/*reject nodes not allowed in the target field (e.g. Background2D as appearance), as done in BT loader*/
+		if (node && parent->node
+			&& ((container.fieldType == GF_SG_VRML_SFNODE) || (container.fieldType == GF_SG_VRML_MFNODE))
+			&& (node->sgprivate->tag != TAG_UndefinedNode)
+			&& (parent->node->sgprivate->tag != TAG_MPEG4_Script)
+#ifndef GPAC_DISABLE_X3D
+			&& (parent->node->sgprivate->tag != TAG_X3D_Script)
+#endif
+			&& !gf_node_in_table(node, container.NDTtype)
+		) {
+			xmt_report(parser, GF_BAD_PARAM, "Node %s not valid in field %s", gf_node_get_class_name(node), container.name);
+			container.fieldType = GF_SG_VRML_UNKNOWN;
+		}
 		if (container.fieldType == GF_SG_VRML_SFNODE) {
 			GF_Node* old_node = *(GF_Node**)container.far_ptr;
 			if (old_node) {
