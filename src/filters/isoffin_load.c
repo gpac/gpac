@@ -2251,7 +2251,7 @@ retry:
 		gf_filter_pid_set_property(pid, GF_PROP_PID_HEIGHT, &PROP_UINT(props.height));
 	}
 
-	if (!read->play_only_track_id && !read->itt && (item_codecid == GF_CODECID_HEVC) && props.width && props.height) {
+	if (!read->play_only_track_id && !read->itt && (item_codecid == GF_CODECID_HEVC || item_codecid == GF_CODECID_HEVC_TILES) && props.width && props.height) {
 		u32 pos_x, pos_y, grid_w, grid_h, grid_id;
 		if (isor_get_grid_tile_info(read, item_id, props.width, props.height, &pos_x, &pos_y, &grid_w, &grid_h, &grid_id)) {
 			u32 srd_w = (pos_x < grid_w) ? MIN(props.width, grid_w - pos_x) : 0;
