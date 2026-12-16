@@ -27,7 +27,7 @@ static GF_ISOFile *import_from_content(const char *content, GF_ISOFile **out_mov
 	assert_not_null(f);
 	if (!f) return NULL;
 	fwrite(content, 1, strlen(content), f);
-	fclose(f);
+	gf_fclose(f);
 
 	mov = gf_isom_open(UT_MOV_FILE, GF_ISOM_OPEN_WRITE, NULL);
 	assert_not_null(mov);
