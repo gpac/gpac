@@ -43,7 +43,7 @@ typedef struct
 
 typedef struct
 {
-	Bool minl, sei_hash;
+	Bool minl, sei_hash, crop_item;
 	GF_FilterPid *ipid;
 	GF_List *outputs;
 	u32 num_tiles, got_p;
@@ -153,7 +153,7 @@ static u32 hevcsplit_get_slice_tile_index(HEVCState *hevc)
 }
 
 //get the width and the height of the tile in pixel
-static GF_Err hevcsplit_get_tile_pixel_coords(HEVCState *hevc, u32 index_row, u32 index_col, u32 pps_id, HEVCTilePid *tile)
+static GF_Err hevcsplit_get_tile_pixel_coords(GF_HEVCSplitCtx *ctx, HEVCState *hevc, u32 index_row, u32 index_col, u32 pps_id, HEVCTilePid *tile)
 {
 	u32 i, sps_id, tbX = 0, tbY = 0, PicWidthInCtbsY, PicHeightInCtbsX, max_CU_width, max_CU_height;
 	u32 coded_width, coded_height, left, top, right, bottom, sub_width, sub_height;
@@ -253,6 +253,17 @@ crop:
 	tile->crop_bottom = (*ty + *height > coded_height - bottom) ? (*ty + *height - coded_height + bottom) / sub_height : 0;
 	tile->width = *width - sub_width * (tile->crop_left + tile->crop_right);
 	tile->height = *height - sub_height * (tile->crop_top + tile->crop_bottom);
+
+	if (!ctx->crop_item) {
+		const GF_PropertyValue *p = gf_filter_pid_get_property(ctx->ipid, GF_PROP_PID_ITEM_ID);
+		//if we handle the PID as an item, declare the true coded size without cropping so we can create a grid
+		//otherwise we would reject the grid since non uniform
+		if (p) {
+			tile->width = *width;
+			tile->height = *height;
+			tile->crop_left = tile->crop_top = tile->crop_bottom = tile->crop_right = 0;
+		}
+	}
 	*tx = (*tx > left) ? *tx - left : 0;
 	*ty = (*ty > top) ? *ty - top : 0;
 	return GF_OK;
@@ -566,7 +577,7 @@ static u32 hevcsplit_remove_slice_address(GF_HEVCSplitCtx *ctx, u8 *in_slice, u3
 	tile_index = hevcsplit_get_slice_tile_index(hevc);
 	pps = hevc->s_info.pps;
 	sps = hevc->s_info.sps;
-	if (hevcsplit_get_tile_pixel_coords(hevc, tile_index / pps->num_tile_columns,
+	if (hevcsplit_get_tile_pixel_coords(ctx, hevc, tile_index / pps->num_tile_columns,
 	                                  tile_index % pps->num_tile_columns, pps->id, &tile))
 		return 0;
 	tile_width_ctbs = (tile.coded_width + sps->max_CU_width - 1) / sps->max_CU_width;
@@ -945,7 +956,7 @@ static GF_Err hevcsplit_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool
 				gf_filter_pid_set_udta(tpid->opid, tpid);
 			}
 
-			e = hevcsplit_get_tile_pixel_coords(&ctx->hevc_state, i, j, pps_id, tpid);
+			e = hevcsplit_get_tile_pixel_coords(ctx, &ctx->hevc_state, i, j, pps_id, tpid);
 			if (e) return e;
 			gf_filter_pid_copy_properties(tpid->opid, ctx->ipid);
 			gf_filter_pid_set_property(tpid->opid, GF_PROP_PID_TRANS_X, NULL);
@@ -1146,6 +1157,7 @@ static const GF_FilterArgs HEVCSplitArgs[] =
 {
 	{ OFFS(minl), "rewrite level to minimum value acceptable for each stream", GF_PROP_BOOL, "true", NULL, GF_FS_ARG_HINT_ADVANCED},
 	{ OFFS(sei_hash), "preserve input decoded-picture hash SEIs, which may be invalid after splitting", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_ADVANCED},
+	{ OFFS(crop_item), "crop and add conformance indow if items", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_ADVANCED},
 	{0}
 };
 

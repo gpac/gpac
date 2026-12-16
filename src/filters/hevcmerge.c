@@ -339,18 +339,14 @@ u32 hevcmerge_rewrite_slice(GF_HEVCMergeCtx *ctx, HEVCTilePidCtx *tile_pid, char
 	// For a tile at output position T, a slice at input CTB raster address A maps to:
 	//   output_row = tile_row + floor(A / input_width_ctbs)
 	//   output_col = tile_col + (A % input_width_ctbs)
-	// This generalises correctly for both horizontal and vertical tile layouts.
-	{
-		u32 sub_width = (sps->chroma_format_idc == 1 || sps->chroma_format_idc == 2) ? 2 : 1;
-		u32 input_width = sps->width + (sps->cw_flag ? sub_width * (sps->cw_left + sps->cw_right) : 0);
-		u32 input_w_ctbs = ctx->max_CU_width ? ((input_width + ctx->max_CU_width - 1) / ctx->max_CU_width) : 1;
-		u32 output_w_ctbs = ctx->max_CU_width ? ((ctx->coded_width + ctx->max_CU_width - 1) / ctx->max_CU_width) : 1;
-		u32 tile_row_ctbs = tile_pid->slice_segment_address / output_w_ctbs;
-		u32 tile_col_ctbs = tile_pid->slice_segment_address % output_w_ctbs;
-		u32 input_row = addr_input / input_w_ctbs;
-		u32 input_col = addr_input % input_w_ctbs;
-		output_addr = (tile_row_ctbs + input_row) * output_w_ctbs + (tile_col_ctbs + input_col);
-	}
+	u32 input_width = sps->width;
+	u32 input_w_ctbs = ctx->max_CU_width ? ((input_width + ctx->max_CU_width - 1) / ctx->max_CU_width) : 1;
+	u32 output_w_ctbs = ctx->max_CU_width ? ((ctx->coded_width + ctx->max_CU_width - 1) / ctx->max_CU_width) : 1;
+	u32 tile_row_ctbs = tile_pid->slice_segment_address / output_w_ctbs;
+	u32 tile_col_ctbs = tile_pid->slice_segment_address % output_w_ctbs;
+	u32 input_row = addr_input / input_w_ctbs;
+	u32 input_col = addr_input % input_w_ctbs;
+	output_addr = (tile_row_ctbs + input_row) * output_w_ctbs + (tile_col_ctbs + input_col);
 
 	// Now write the slice header in correct output order
 	gf_bs_write_int(ctx->bs_nal_out, nal_forbidden, 1);
@@ -442,7 +438,7 @@ static GF_Err hevcmerge_rewrite_config(GF_HEVCMergeCtx *ctx, GF_FilterPid *opid,
 	for (i = 0; i < gf_list_count(hvcc->param_array); i++) { // hvcc->param_array:list object
 		GF_NALUFFParamArray *ar = (GF_NALUFFParamArray *) gf_list_get(hvcc->param_array, i); // ar contains the i-th item in param_array
 		for (j = 0; j < gf_list_count(ar->nalus); j++) { // for all the nalus the i-th param got
-			/*! used for storing AVC sequenceParameterSetNALUnit and pictureParameterSetNALUnit*/
+			//used for storing AVC sequenceParameterSetNALUnit and pictureParameterSetNALUnit
 			GF_NALUFFParam *sl = (GF_NALUFFParam *)gf_list_get(ar->nalus, j); // store j-th nalus in *sl
 
 			if (ar->type == GF_HEVC_NALU_SEQ_PARAM) {
@@ -1039,15 +1035,32 @@ static GF_Err hevcmerge_rebuild_grid(GF_HEVCMergeCtx *ctx, GF_FilterPid *pid)
 				}
 			}
 			if (same_size) {
-				if (orig_w < ctx->out_width) {
+				//depending on the input representation, the summed tile sizes may already include the
+				//tile SPS conformance window crops (tiles sized as coded sizes). In that case the SPS
+				//crops alone account for the difference with the original size
+				Bool w_is_coded_span = (ctx->out_width > orig_w) && ((ctx->out_width - orig_w) == sub_width * (ctx->crop_left + ctx->crop_right));
+				Bool h_is_coded_span = (ctx->out_height > orig_h) && ((ctx->out_height - orig_h) == sub_height * (ctx->crop_top + ctx->crop_bottom));
+				if (w_is_coded_span) {
+					ctx->coded_width = ctx->out_width;
+					target_width = orig_w;
+				} else if (orig_w < ctx->out_width) {
 					u32 extra = (ctx->out_width - orig_w) / sub_width;
+					if ((ctx->out_width - orig_w) % sub_width) {
+						GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[HEVCMerge] Grid width %d not aligned with original size %d (chroma subsampling %d), truncating\n", ctx->out_width, orig_w, sub_width));
+					}
 					if (extra) {
 						ctx->target_crop_right = extra;
 						target_width = ctx->out_width - extra * sub_width;
 					}
 				}
-				if (orig_h < ctx->out_height) {
+				if (h_is_coded_span) {
+					ctx->coded_height = ctx->out_height;
+					target_height = orig_h;
+				} else if (orig_h < ctx->out_height) {
 					u32 extra = (ctx->out_height - orig_h) / sub_height;
+					if ((ctx->out_height - orig_h) % sub_height) {
+						GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[HEVCMerge] Grid height %d not aligned with original size %d (chroma subsampling %d), truncating\n", ctx->out_height, orig_h, sub_height));
+					}
 					if (extra) {
 						ctx->target_crop_bottom = extra;
 						target_height = ctx->out_height - extra * sub_height;
@@ -1507,6 +1520,16 @@ static GF_Err hevcmerge_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool
 		tile_pid->has_pos = GF_FALSE;
 		tile_pid->pos_x = tile_pid->pos_y = 0;
 	}
+
+	p = gf_filter_pid_get_property(pid, GF_PROP_PID_ITEM_ID);
+	if (p) {
+		ctx->mrows = GF_TRUE;
+		//carry the source ItemID (grid item ID when wired from isoffin) so downstream
+		//filters (hevcsplit, mp4mx) can group the tiles of the same grid image
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_ITEM_ID, &PROP_UINT(p->value.uint));
+	} else {
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_ITEM_ID, NULL);
+	};
 
 reconfig_grid:
 	// Update grid

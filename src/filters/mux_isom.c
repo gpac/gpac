@@ -74,6 +74,7 @@ GF_OPT_ENUM (GF_MP4MuxInbandParamSetMode,
 	XPS_IB_AUTO,
 );
 
+
 typedef struct
 {
 	GF_FilterPid *ipid;
@@ -161,6 +162,7 @@ typedef struct
 
 	Bool is_item;
 	u32 item_id;
+	u32 src_item_id; //source ItemID from the input PID (grid ID for HEIC grid tiles), 0 if none
 	char status_type;
 	u32 last_import_pc;
 
@@ -203,6 +205,23 @@ typedef struct
 
 	Bool has_deps;
 } TrackWriter;
+
+/* implicit image grid assembly: PIDs carrying ItemID + CropPos + OrigSize are assumed to be
+ * tiles of a single uniform grid image (eg hevcsplit outputs) and are grouped by ItemID.
+ * The grid item is built in a single pass when finalizing the movie. */
+typedef struct {
+	TrackWriter *tkw;
+	u32 tile_width, tile_height; //coded tile size
+	u32 pos_x, pos_y; //tile position in the full image (CropPos)
+} MP4MuxGridMember;
+
+typedef struct MP4MuxGridGroup
+{
+	u32 item_id; //grouping key: source ItemID carried by the tile PIDs (shared by all tiles of a grid)
+	u32 width, height; //full image size (ORIG_SIZE)
+	GF_List *members; //of MP4MuxGridMember
+	u32 cols, rows; //grid dimensions, resolved in phase 2
+} MP4MuxGridGroup;
 
 GF_OPT_ENUM (GF_MP4MuxFileStorageMode,
 	MP4MX_MODE_INTER=0,
@@ -341,6 +360,7 @@ typedef struct
 	Bool cdur_overwrite;
 
 	GF_List *tracks;
+	Bool grid_items_built;
 
 	GF_BitStream *bs_r;
 	//fragmentation state
@@ -1348,6 +1368,7 @@ static GF_Err mp4_mux_setup_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_tr
 			p = gf_filter_pid_get_property(pid, GF_PROP_PID_ITEM_ID);
 			if (p) {
 				tkw->is_item = GF_TRUE;
+				tkw->src_item_id = p->value.uint;
 			} else {
 				ctx->config_timing = GF_TRUE;
 				ctx->update_report = GF_TRUE;
@@ -5780,6 +5801,216 @@ static GF_Err mp4_mux_process_sample(GF_MP4MuxCtx *ctx, TrackWriter *tkw, GF_Fil
 	return GF_OK;
 }
 
+static GF_Err mp4_mux_finalize_grid_items(GF_MP4MuxCtx *ctx)
+{
+	GF_Err e = GF_OK;
+	const GF_PropertyValue *p;
+	GF_List *groups = NULL;
+	GF_ImageItemProperties grid_props;
+	GF_MetaBox *meta = NULL;
+	GF_ItemInfoEntryBox *iinf_e = NULL;
+	u32 i, j, nb_items = 0, grid_id = 0;
+
+	if (ctx->grid_items_built) return GF_OK;
+	ctx->grid_items_built = GF_TRUE;
+
+	groups = gf_list_new();
+	if (!groups) return GF_OUT_OF_MEM;
+
+	//phase 1: scan item tracks, group tiles by (source ItemID, orig width, orig height)
+	for (i = 0; i < gf_list_count(ctx->tracks); i++) {
+		TrackWriter *tkw = (TrackWriter *) gf_list_get(ctx->tracks, i);
+		u32 item_id = 0, width = 0, height = 0, tile_w = 0, tile_h = 0, crop_x = 0, crop_y = 0;
+		MP4MuxGridGroup *grp = NULL;
+		MP4MuxGridMember *mem = NULL;
+
+		if (!tkw || !tkw->is_item || !tkw->ipid || !tkw->src_item_id) continue;
+		//the source ItemID (shared by all tiles of a grid image) is the grouping key;
+		//the mux item ID (tkw->item_id) is assigned per tile and differs across tiles
+		item_id = tkw->src_item_id;
+		p = gf_filter_pid_get_property(tkw->ipid, GF_PROP_PID_ORIG_SIZE);
+		if (!p || p->type != GF_PROP_VEC2I || !p->value.vec2i.x || !p->value.vec2i.y) continue;
+		width = p->value.vec2i.x;
+		height = p->value.vec2i.y;
+		p = gf_filter_pid_get_property(tkw->ipid, GF_PROP_PID_CROP_POS);
+		if (!p || p->type != GF_PROP_VEC2I) continue;
+		crop_x = p->value.vec2i.x;
+		crop_y = p->value.vec2i.y;
+		p = gf_filter_pid_get_property(tkw->ipid, GF_PROP_PID_WIDTH);
+		if (!p || !p->value.uint) continue;
+		tile_w = p->value.uint;
+		p = gf_filter_pid_get_property(tkw->ipid, GF_PROP_PID_HEIGHT);
+		if (!p || !p->value.uint) continue;
+		tile_h = p->value.uint;
+
+		//find or create the group
+		for (j = 0; j < gf_list_count(groups); j++) {
+			MP4MuxGridGroup *g = (MP4MuxGridGroup *) gf_list_get(groups, j);
+			if ((g->item_id == item_id) && (g->width == width) && (g->height == height)) {
+				grp = g;
+				break;
+			}
+		}
+		if (!grp) {
+			grp = (MP4MuxGridGroup *) gf_malloc(sizeof(MP4MuxGridGroup));
+			if (!grp) {
+				e = GF_OUT_OF_MEM;
+				goto exit;
+			}
+			memset(grp, 0, sizeof(MP4MuxGridGroup));
+			grp->item_id = item_id;
+			grp->width = width;
+			grp->height = height;
+			grp->members = gf_list_new();
+			if (!grp->members) {
+				gf_free(grp);
+				e = GF_OUT_OF_MEM;
+				goto exit;
+			}
+			if (gf_list_add(groups, grp)) {
+				gf_free(grp);
+				e = GF_OUT_OF_MEM;
+				goto exit;
+			}
+		}
+		mem = (MP4MuxGridMember *) gf_malloc(sizeof(MP4MuxGridMember));
+		if (!mem) {
+			e = GF_OUT_OF_MEM;
+			goto exit;
+		}
+		memset(mem, 0, sizeof(MP4MuxGridMember));
+		mem->tkw = tkw;
+		mem->tile_width = tile_w;
+		mem->tile_height = tile_h;
+		mem->pos_x = crop_x;
+		mem->pos_y = crop_y;
+		if (gf_list_add(grp->members, mem)) {
+			gf_free(mem);
+			e = GF_OUT_OF_MEM;
+			goto exit;
+		}
+	}
+
+	//phase 2: validate uniform grid geometry and derive cols/rows from tile positions.
+	for (i = 0; i < gf_list_count(groups); i++) {
+		MP4MuxGridGroup *grp = (MP4MuxGridGroup *) gf_list_get(groups, i);
+		MP4MuxGridMember *mem = NULL;
+		u32 tile_w, tile_h, max_px = 0, max_py = 0;
+
+		if (gf_list_count(grp->members) < 2) continue; //not a grid, leave items as-is
+		mem = (MP4MuxGridMember *) gf_list_get(grp->members, 0);
+		tile_w = mem->tile_width;
+		tile_h = mem->tile_height;
+
+		for (j = 0; j < gf_list_count(grp->members); j++) {
+			mem = (MP4MuxGridMember *) gf_list_get(grp->members, j);
+			if ((mem->tile_width != tile_w) || (mem->tile_height != tile_h)) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Non-uniform grid tiles for ItemID %u, cannot build grid image\n", grp->item_id));
+				e = GF_ISOM_INVALID_FILE;
+				goto exit;
+			}
+			//tile may extend past the image edge (CTU-aligned), but not by more than one tile
+			if ((mem->pos_x > grp->width) || (mem->pos_y > grp->height)
+			 || (mem->pos_x + mem->tile_width > grp->width + tile_w)
+			 || (mem->pos_y + mem->tile_height > grp->height + tile_h)) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Grid tile (%d,%d) size %ux%u overflows %ux%u image for ItemID %u\n",
+					mem->pos_x, mem->pos_y, mem->tile_width, mem->tile_height, grp->width, grp->height, grp->item_id));
+				e = GF_ISOM_INVALID_FILE;
+				goto exit;
+			}
+			if ((mem->pos_x % tile_w) || (mem->pos_y % tile_h)) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Grid tile at (%d,%d) not aligned to %ux%u tile grid for ItemID %u\n",
+					mem->pos_x, mem->pos_y, tile_w, tile_h, grp->item_id));
+				e = GF_ISOM_INVALID_FILE;
+				goto exit;
+			}
+			if (mem->pos_x > max_px) max_px = mem->pos_x;
+			if (mem->pos_y > max_py) max_py = mem->pos_y;
+		}
+		grp->cols = max_px / tile_w + 1;
+		grp->rows = max_py / tile_h + 1;
+		if (grp->cols * grp->rows != gf_list_count(grp->members)) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Incomplete grid for ItemID %u: %u tiles in a %ux%u grid\n",
+				grp->item_id, gf_list_count(grp->members), grp->cols, grp->rows));
+			e = GF_ISOM_INVALID_FILE;
+			goto exit;
+		}
+	}
+
+	//phase 3: build the grid items
+	for (i = 0; i < gf_list_count(groups); i++) {
+		GF_ImageItemProperties gp;
+		MP4MuxGridGroup *grp = (MP4MuxGridGroup *) gf_list_get(groups, i);
+		u32 cols = 0, rows = 0;
+		MP4MuxGridMember *mem = NULL;
+
+		if (gf_list_count(grp->members) < 2) continue; //not a grid, leave items as-is
+		cols = grp->cols;
+		rows = grp->rows;
+		if (!cols || !rows) continue;
+
+		memset(&grid_props, 0, sizeof(GF_ImageItemProperties));
+		grid_props.width = grp->width;
+		grid_props.height = grp->height;
+		grid_props.num_grid_columns = cols;
+		grid_props.num_grid_rows = rows;
+
+		memcpy(&gp, &grid_props, sizeof(gp));
+		gp.cenc_info = NULL;
+		e = gf_isom_iff_create_image_grid_item(ctx->file, GF_TRUE, 0, "Image", 0, &gp);
+		if (e) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Cannot create grid image for ItemID %u\n", grp->item_id));
+			goto exit;
+		}
+		//retrieve the final grid item ID (new items are appended last)
+		nb_items = gf_isom_get_meta_item_count(ctx->file, GF_TRUE, 0);
+		grid_id = 0;
+		e = gf_isom_get_meta_item_info(ctx->file, GF_TRUE, 0, nb_items, &grid_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+		if (e || !grid_id) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Cannot retrieve grid item ID for ItemID %u\n", grp->item_id));
+			if (!e) e = GF_ISOM_INVALID_FILE;
+			goto exit;
+		}
+
+		//reference the tiles and hide them
+		meta = gf_isom_get_meta(ctx->file, GF_TRUE, 0);
+		for (j = 0; j < gf_list_count(grp->members); j++) {
+			u32 k;
+			mem = (MP4MuxGridMember *) gf_list_get(grp->members, j);
+			e = gf_isom_meta_add_item_ref(ctx->file, GF_TRUE, 0, grid_id, mem->tkw->item_id, GF_4CC('d', 'i', 'm', 'g'), NULL);
+			if (e) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Cannot add grid reference to item %u\n", mem->tkw->item_id));
+				goto exit;
+			}
+			if (!meta || !meta->item_infos || !meta->item_infos->item_infos) continue;
+			for (k = 0; k < gf_list_count(meta->item_infos->item_infos); k++) {
+				iinf_e = (GF_ItemInfoEntryBox *) gf_list_get(meta->item_infos->item_infos, k);
+				if (iinf_e && (iinf_e->item_ID == mem->tkw->item_id)) {
+					iinf_e->flags |= 0x1;
+					break;
+				}
+			}
+		}
+		e = gf_isom_set_meta_primary_item(ctx->file, GF_TRUE, 0, grid_id);
+		if (e) goto exit;
+	}
+
+exit:
+	if (groups) {
+		for (i = 0; i < gf_list_count(groups); i++) {
+			MP4MuxGridGroup *grp = gf_list_get(groups, i);
+			if (!grp) break;
+			while (gf_list_count(grp->members)) {
+				MP4MuxGridMember *ptr = gf_list_pop_back(grp->members);
+				if (ptr) gf_free(ptr);
+			}
+			gf_list_del(grp->members);
+			gf_free(grp);
+		}
+		gf_list_del(groups);
+	}
+	return e;
+}
 static GF_Err mp4_mux_process_item(GF_MP4MuxCtx *ctx, TrackWriter *tkw, GF_FilterPacket *pck)
 {
 	GF_Err e;
@@ -6089,6 +6320,9 @@ static GF_Err mp4_mux_process_item(GF_MP4MuxCtx *ctx, TrackWriter *tkw, GF_Filte
 
 	nb_items = gf_isom_get_meta_item_count(ctx->file, GF_TRUE, 0);
 
+	//reset itemID if we have CropPos
+	p = gf_filter_pid_get_property(tkw->ipid, GF_PROP_PID_CROP_POS);
+	if (p) item_id = 0;
 	e = gf_isom_add_meta_item_memory(ctx->file, GF_TRUE, 0, item_name, &item_id, item_type, NULL, NULL, &image_props, (u8 *)data, size, NULL);
 
 	if (config_box) gf_isom_box_del(config_box);
@@ -8971,6 +9205,10 @@ static GF_Err mp4_mux_done(GF_MP4MuxCtx *ctx, Bool is_final)
 	}
 
 	if (ctx->owns_mov) {
+		e = mp4_mux_finalize_grid_items(ctx);
+		if (e) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MP4Mux] Failed to finalize grid items: %s, ignoring grid\n", gf_error_to_string(e) ));
+		}
 		if (ctx->moovpad)
 			gf_isom_set_inplace_padding(ctx->file, ctx->moovpad);
 

@@ -1807,6 +1807,228 @@ void isor_update_channel_config(ISOMChannel *ch)
 	isor_declare_track(ch->owner, ch, ch->track, ch->last_sample_desc_index, ch->streamType, GF_FALSE);
 }
 
+/* Per-tile entry collected while scanning a grid item's dimg references */
+typedef struct {
+	u32 item_id;
+	GF_FilterPid *pid;
+	u32 width, height;
+	u32 codecid;
+} GridTile;
+
+/* Parsed fields of a 'grid' item box */
+typedef struct {
+	u32 rows, cols, width, height;
+} GridInfo;
+
+/* Parse the raw data of a grid item into rows/cols/width/height. Returns GF_FALSE on malformed data. */
+static Bool isor_parse_grid_item(ISOMReader *read, u32 item_idx, GridInfo *gi)
+{
+	u8 *data = NULL;
+	u32 data_size = 0, flags;
+	GF_BitStream *bs;
+
+	if (gf_isom_extract_meta_item_mem(read->mov, GF_TRUE, 0, item_idx, &data, &data_size, NULL, NULL, GF_FALSE) != GF_OK) {
+		if (data) gf_free(data);
+		return GF_FALSE;
+	}
+	if (!data || (data_size < 8)) {
+		if (data) gf_free(data);
+		return GF_FALSE;
+	}
+	bs = gf_bs_new(data, data_size, GF_BITSTREAM_READ);
+	if (!bs) { gf_free(data); return GF_FALSE; }
+	gf_bs_read_u8(bs); //version
+	flags = gf_bs_read_u8(bs);
+	if ((flags & 1) && (data_size < 12)) { gf_bs_del(bs); gf_free(data); return GF_FALSE; }
+	gi->rows = gf_bs_read_u8(bs) + 1;
+	gi->cols = gf_bs_read_u8(bs) + 1;
+	if (flags & 1) {
+		gi->width = gf_bs_read_u32(bs);
+		gi->height = gf_bs_read_u32(bs);
+	} else {
+		gi->width = gf_bs_read_u16(bs);
+		gi->height = gf_bs_read_u16(bs);
+	}
+	gf_bs_del(bs);
+	gf_free(data);
+	return (gi->width && gi->height) ? GF_TRUE : GF_FALSE;
+}
+
+/* Resolve the dimg references of a grid item to GridTile entries. Returns a list of GridTile or NULL on failure. */
+static GF_List *isor_resolve_grid_tiles(ISOMReader *read, u32 item_idx, u32 ref_count, u32 grid_item_id, GF_List *wired)
+{
+	GF_List *tiles = gf_list_new();
+	GF_ImageItemProperties props;
+	u32 i, j;
+	for (i=1; i<=ref_count; i++) {
+		u32 tile_id = gf_isom_meta_get_item_ref_id(read->mov, GF_TRUE, 0, item_idx, GF_4CC('d','i','m','g'), i);
+		if (!tile_id) goto fail;
+		//tile already used in another grid, keep the first grid geometry and skip this one
+		for (j=0; j<gf_list_count(wired); j++) {
+			GridTile *wt = gf_list_get(wired, j);
+			if (wt->item_id == tile_id) {
+				GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[IsoMedia] HEIC grid %u shares tiles with another grid, skipping merge\n", grid_item_id));
+				goto fail;
+			}
+		}
+		gf_isom_get_meta_image_props(read->mov, GF_TRUE, 0, tile_id, &props, NULL);
+		if (props.alpha || !props.width || !props.height) goto fail;
+		GF_FilterPid *pid = NULL;
+		for (j=0; j<gf_list_count(read->channels); j++) {
+			ISOMChannel *ch = gf_list_get(read->channels, j);
+			if (ch->item_id == tile_id) { pid = ch->pid; break; }
+		}
+		if (!pid) goto fail;
+		const GF_PropertyValue *codec = gf_filter_pid_get_property(pid, GF_PROP_PID_CODECID);
+		GridTile *tile = gf_malloc(sizeof(GridTile));
+		if (!tile) goto fail;
+		tile->item_id = tile_id;
+		tile->pid = pid;
+		tile->width = props.width;
+		tile->height = props.height;
+		tile->codecid = codec ? codec->value.uint : 0;
+		gf_list_add(tiles, tile);
+		gf_list_add(wired, tile);
+	}
+	if (gf_list_count(tiles) != ref_count) goto fail;
+	return tiles;
+fail:
+	for (i=0; i<gf_list_count(tiles); i++) {
+		GridTile *t = gf_list_get(tiles, i);
+		gf_list_del_item(wired, t);
+		gf_free(t);
+	}
+	gf_list_del(tiles);
+	return NULL;
+}
+
+/* Derive the nominal tile size and validate that all tiles are consistent with it  */
+static Bool isor_validate_grid_geometry(GF_List *tiles, const GridInfo *gi, u32 *out_w, u32 *out_h)
+{
+	u32 ref_count = gf_list_count(tiles), i;
+	GridTile *t0 = gf_list_get(tiles, 0);
+	u32 tile_w = t0->width, tile_h = t0->height;
+
+	for (i=1; i<ref_count; i++) {
+		GridTile *t = gf_list_get(tiles, i);
+		if ((t->width != tile_w) || (t->height != tile_h)) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[IsoMedia] Item grid is not uniform, ignoring\n"));
+			return GF_FALSE;
+		}
+	}
+
+	//uniform tiles: image size must not exceed cols*tile_w x rows*tile_h, and must
+	//cover at least the interior (cols-1)x(rows-1) tiles (last row/column may be cropped)
+	if ((gi->width > gi->cols * tile_w) || (gi->height > gi->rows * tile_h)
+	 || (gi->width < (gi->cols-1) * tile_w + 1) || (gi->height < (gi->rows-1) * tile_h + 1)) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[IsoMedia] Item grid image size %ux%u inconsistent with %ux%u tiles of %ux%u\n",
+			gi->width, gi->height, gi->cols, gi->rows, tile_w, tile_h));
+		return GF_FALSE;
+	}
+
+	*out_w = tile_w;
+	*out_h = tile_h;
+	return GF_TRUE;
+}
+
+/* Set the merge/srd/crop properties on a tile PID so hevcmerge can reconstruct the grid.
+ * mergeable is only set when all tiles in the grid share the same HEVC codec. */
+static void isor_declare_grid_tile_props(GridTile *t, u32 grid_item_id, const GridInfo *gi, u32 tile_w, u32 tile_h, Bool mergeable, u32 tile_idx)
+{
+	u32 col = tile_idx % gi->cols;
+	u32 row = tile_idx / gi->cols;
+	//the last column/row is coded (width - (cols-1)*tile_w) wide, so its offset is
+	//always col*tile_w; this holds also when ispe is uniform (nominal) on all tiles
+	u32 pos_x = col * tile_w;
+	u32 pos_y = row * tile_h;
+	u32 srd_w = (pos_x < gi->width) ? MIN(t->width, gi->width - pos_x) : 0;
+	u32 srd_h = (pos_y < gi->height) ? MIN(t->height, gi->height - pos_y) : 0;
+	if (mergeable) {
+		gf_filter_pid_set_property(t->pid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_HEVC_MERGE));
+		gf_filter_pid_set_property(t->pid, GF_PROP_PID_CODEC_MERGEABLE, &PROP_UINT(grid_item_id));
+	}
+	//carry the grid ItemID so downstream filters (hevcsplit, mp4mx) group tiles of the same grid
+	gf_filter_pid_set_property(t->pid, GF_PROP_PID_ITEM_ID, &PROP_UINT(grid_item_id));
+	gf_filter_pid_set_property(t->pid, GF_PROP_PID_CROP_POS, &PROP_VEC2I_INT(pos_x, pos_y));
+	gf_filter_pid_set_property(t->pid, GF_PROP_PID_ORIG_SIZE, &PROP_VEC2I_INT(gi->width, gi->height));
+	gf_filter_pid_set_property(t->pid, GF_PROP_PID_SRD_REF, &PROP_VEC2I_INT(gi->width, gi->height));
+	gf_filter_pid_set_property(t->pid, GF_PROP_PID_SRD, &PROP_VEC4I_INT(pos_x, pos_y, srd_w, srd_h));
+}
+
+static void isor_free_grid_tiles(GF_List *tiles)
+{
+	u32 i;
+	if (!tiles) return;
+	for (i=0; i<gf_list_count(tiles); i++)
+		gf_free(gf_list_get(tiles, i));
+	gf_list_del(tiles);
+}
+
+/*Declare grids */
+static void isor_declare_tile_grids(ISOMReader *read)
+{
+	u32 count, g, i;
+	GF_List *wired = NULL;
+
+	if (read->play_only_track_id || read->itt) return;
+
+	count = gf_isom_get_meta_item_count(read->mov, GF_TRUE, 0);
+	wired = gf_list_new();
+	for (g=1; g<=count; g++) {
+		u32 item_id = 0, item_type = 0;
+		if (gf_isom_get_meta_item_info(read->mov, GF_TRUE, 0, g, &item_id, &item_type, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) != GF_OK)
+			continue;
+		if (item_type != GF_4CC('g','r','i','d')) continue;
+
+		GridInfo gi;
+		if (!isor_parse_grid_item(read, g, &gi)) continue;
+
+		u32 ref_count = gf_isom_meta_get_item_ref_count(read->mov, GF_TRUE, 0, g, GF_4CC('d','i','m','g'));
+		//a valid grid references exactly rows*cols tiles
+		if (!ref_count || (ref_count != gi.rows * gi.cols)) continue;
+
+		GF_List *tiles = isor_resolve_grid_tiles(read, g, ref_count, item_id, wired);
+		if (!tiles) {
+			GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[IsoMedia] HEIC grid %u invalid, skipping merge\n", item_id));
+			continue;
+		}
+
+		u32 tile_w = 0, tile_h = 0;
+		if (!isor_validate_grid_geometry(tiles, &gi, &tile_w, &tile_h)) {
+			GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[IsoMedia] HEIC grid %u invalid, skipping merge\n", item_id));
+			//remove from wired and free
+			for (i=0; i<gf_list_count(tiles); i++) {
+				GridTile *t = gf_list_get(tiles, i);
+				gf_list_del_item(wired, t);
+			}
+			isor_free_grid_tiles(tiles);
+			continue;
+		}
+
+		//only merge when all tiles share the HEVC codec; mixed-codec grids get SRD only
+		Bool mergeable = GF_TRUE;
+		u32 grid_codecid =  0;
+		for (i=1; i<ref_count; i++) {
+			GridTile *t = gf_list_get(tiles, i);
+			if (!t) break;
+			if (!grid_codecid) grid_codecid = t->codecid;
+			else if (t->codecid != grid_codecid) {
+				mergeable = GF_FALSE;
+				break;
+			}
+		}
+		//only HEVC mergeable in GPAC
+		if (mergeable && (grid_codecid != GF_CODECID_HEVC)) mergeable = GF_FALSE;
+
+		for (i=0; i<ref_count; i++) {
+			GridTile *t = gf_list_get(tiles, i);
+			isor_declare_grid_tile_props(t, item_id, &gi, tile_w, tile_h, mergeable, i);
+		}
+		//free the per-grid list but keep the GridTile entries alive in 'wired'
+		gf_list_del(tiles);
+	}
+	isor_free_grid_tiles(wired);
+}
 GF_Err isor_declare_objects(ISOMReader *read)
 {
 	const u8 *tag;
@@ -2036,6 +2258,8 @@ GF_Err isor_declare_objects(ISOMReader *read)
 
 			if (read->itt) break;
 		}
+		//grid tiles now that all PIDs are declared
+		isor_declare_tile_grids(read);
 	} else {
 		if (!tk_found) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[IsoMedia] TrackID %s not found in file\n", read->tkid ));
@@ -2081,77 +2305,6 @@ GF_Err isor_declare_objects(ISOMReader *read)
 	return GF_OK;
 }
 
-static Bool isor_get_grid_tile_info(ISOMReader *read, u32 item_id, u32 tile_w, u32 tile_h, u32 *pos_x, u32 *pos_y, u32 *grid_w, u32 *grid_h, u32 *grid_id)
-{
-	u32 primary_id, item_idx, item_type, rows, cols, width, height, flags, i, ref_count;
-	u8 *data = NULL;
-	u32 data_size = 0;
-	GF_BitStream *bs;
-
-	primary_id = gf_isom_get_meta_primary_item_id(read->mov, GF_TRUE, 0);
-	if (!primary_id || (primary_id == item_id)) return GF_FALSE;
-
-	item_idx = gf_isom_get_meta_item_by_id(read->mov, GF_TRUE, 0, primary_id);
-	if (!item_idx) return GF_FALSE;
-
-	item_type = 0;
-	if (gf_isom_get_meta_item_info(read->mov, GF_TRUE, 0, item_idx, &primary_id, &item_type, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) != GF_OK)
-		return GF_FALSE;
-	if (item_type != GF_4CC('g','r','i','d')) return GF_FALSE;
-
-	if (gf_isom_extract_meta_item_mem(read->mov, GF_TRUE, 0, primary_id, &data, &data_size, NULL, NULL, GF_FALSE) != GF_OK) {
-		if (data) gf_free(data);
-		return GF_FALSE;
-	}
-	if (!data || (data_size < 8)) {
-		if (data) gf_free(data);
-		return GF_FALSE;
-	}
-
-	bs = gf_bs_new(data, data_size, GF_BITSTREAM_READ);
-	if (!bs) {
-		gf_free(data);
-		return GF_FALSE;
-	}
-	gf_bs_read_u8(bs); //version
-	flags = gf_bs_read_u8(bs);
-	if ((flags & 1) && (data_size < 12)) {
-		gf_bs_del(bs);
-		gf_free(data);
-		return GF_FALSE;
-	}
-	rows = gf_bs_read_u8(bs) + 1;
-	cols = gf_bs_read_u8(bs) + 1;
-	if (flags & 1) {
-		width = gf_bs_read_u32(bs);
-		height = gf_bs_read_u32(bs);
-	} else {
-		width = gf_bs_read_u16(bs);
-		height = gf_bs_read_u16(bs);
-	}
-	gf_bs_del(bs);
-	gf_free(data);
-
-	if (!rows || !cols || !width || !height || !tile_w || !tile_h) return GF_FALSE;
-
-	ref_count = gf_isom_meta_get_item_ref_count(read->mov, GF_TRUE, 0, primary_id, GF_4CC('d','i','m','g'));
-	if (!ref_count) return GF_FALSE;
-
-	for (i=1; i<=ref_count; i++) {
-		if (gf_isom_meta_get_item_ref_id(read->mov, GF_TRUE, 0, primary_id, GF_4CC('d','i','m','g'), i) == item_id)
-			break;
-	}
-	if (i > ref_count) return GF_FALSE;
-
-	i--;
-	*pos_x = (i % cols) * tile_w;
-	*pos_y = (i / cols) * tile_h;
-	*grid_w = width;
-	*grid_h = height;
-	*grid_id = primary_id;
-	return GF_TRUE;
-}
-
 Bool isor_declare_item_properties(ISOMReader *read, ISOMChannel *ch, u32 item_idx)
 {
 	GF_ImageItemProperties props;
@@ -2175,6 +2328,12 @@ retry:
 	if (read->play_only_track_id && (read->play_only_track_id!=item_id)) return GF_FALSE;
 
 	gf_isom_get_meta_image_props(read->mov, GF_TRUE, 0, item_id, &props, NULL);
+
+	//grid items are not decoded as images, their tiles are wired to the merge filter below
+	if (item_type==GF_4CC('g','r','i','d')) {
+		if (ch) ch->item_id = item_id;
+		return GF_FALSE;
+	}
 
 	//check we support the protection scheme
 	switch (scheme_type) {
@@ -2249,20 +2408,6 @@ retry:
 	if (props.width && props.height) {
 		gf_filter_pid_set_property(pid, GF_PROP_PID_WIDTH, &PROP_UINT(props.width));
 		gf_filter_pid_set_property(pid, GF_PROP_PID_HEIGHT, &PROP_UINT(props.height));
-	}
-
-	if (!read->play_only_track_id && !read->itt && (item_codecid == GF_CODECID_HEVC || item_codecid == GF_CODECID_HEVC_TILES) && props.width && props.height) {
-		u32 pos_x, pos_y, grid_w, grid_h, grid_id;
-		if (isor_get_grid_tile_info(read, item_id, props.width, props.height, &pos_x, &pos_y, &grid_w, &grid_h, &grid_id)) {
-			u32 srd_w = (pos_x < grid_w) ? MIN(props.width, grid_w - pos_x) : 0;
-			u32 srd_h = (pos_y < grid_h) ? MIN(props.height, grid_h - pos_y) : 0;
-			gf_filter_pid_set_property(pid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_HEVC_MERGE));
-			gf_filter_pid_set_property(pid, GF_PROP_PID_CODEC_MERGEABLE, &PROP_UINT(grid_id));
-			gf_filter_pid_set_property(pid, GF_PROP_PID_CROP_POS, &PROP_VEC2I_INT(pos_x, pos_y));
-			gf_filter_pid_set_property(pid, GF_PROP_PID_ORIG_SIZE, &PROP_VEC2I_INT(grid_w, grid_h));
-			gf_filter_pid_set_property(pid, GF_PROP_PID_SRD_REF, &PROP_VEC2I_INT(grid_w, grid_h));
-			gf_filter_pid_set_property(pid, GF_PROP_PID_SRD, &PROP_VEC4I_INT(pos_x, pos_y, srd_w, srd_h));
-		}
 	}
 
 	gf_filter_pid_set_property(pid, GF_PROP_PID_HIDDEN, props.hidden ? &PROP_BOOL(GF_TRUE) : NULL);
