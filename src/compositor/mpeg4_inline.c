@@ -387,6 +387,14 @@ GF_SceneGraph *gf_inline_get_proto_lib(void *_is, MFURL *lib_url)
 			if (pl->mo) {
 				//proto link was not attached, manual discard
 				if (!pl->mo->odm) {
+					u32 j;
+					/*the media object may be shared with other proto links, since URLs
+					differing only in their fragment resolve to the same object - detach
+					it from all remaining links before deletion*/
+					for (j=0; j<gf_list_count(scene->extern_protos); j++) {
+						GF_ProtoLink *pl2 = (GF_ProtoLink *)gf_list_get(scene->extern_protos, j);
+						if (pl2->mo == pl->mo) pl2->mo = NULL;
+					}
 					gf_sg_vrml_mf_reset(&pl->mo->URLs, GF_SG_VRML_MFURL);
 					gf_list_del_item(scene->scene_objects, pl->mo);
 					gf_mo_del(pl->mo);
