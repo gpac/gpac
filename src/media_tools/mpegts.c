@@ -1571,8 +1571,8 @@ static void gf_m2ts_process_pmt(GF_M2TS_Demuxer *ts, GF_M2TS_SECTION_ES *pmt, GF
 							break;
 						case GF_M2TS_RA_STREAM_AVSV:
 							es->stream_type = GF_M2TS_VIDEO_AVS3;
-							// AVS3-P6-TAI 109.6 Table-9
-							if (len<10) break;
+							// AVS3-P6-TAI 109.6 Table-9: 4-byte format ID then 10-byte descriptor
+							if (!pes || (len<14)) break;
 							memcpy(pes->avs3_video_descriptor, data+6, 10);
 							break;
 						case GF_M2TS_RA_STREAM_OPUS:
@@ -1829,6 +1829,15 @@ static void gf_m2ts_process_pmt(GF_M2TS_Demuxer *ts, GF_M2TS_SECTION_ES *pmt, GF
 		}
 
 		if (es) {
+			//a section ES (e.g. stream_type 0x05) must not be re-coded as a PES codec,
+			//else it may reach handlers expecting a GF_M2TS_PES
+			//codec override IDs (AC3 0x81, AVS3 0xD4, ...) are all outside the 0x06-0x0F stream-type
+			//range, so test for any override; SCTE35 (0x86) stays valid on a section ES
+			if ((es->flags & GF_M2TS_ES_IS_SECTION) && (es->stream_type != stream_type)
+				&& (es->stream_type != GF_M2TS_SCTE35_SPLICE_INFO_SECTIONS)) {
+				GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MPEG-2 TS] Invalid codec override for section on PID %d, reverting to stream type 0x%x\n", pid, stream_type));
+				es->stream_type = stream_type;
+			}
 			ts->ess[es->pid] = es;
 			gf_list_add(pmt->program->streams, es);
 			if (!(es->flags & GF_M2TS_ES_IS_SECTION) ) gf_m2ts_set_pes_framing(pes, GF_M2TS_PES_FRAMING_SKIP);
