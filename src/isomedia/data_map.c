@@ -135,7 +135,10 @@ GF_Err gf_isom_datamap_new(const char *location, const char *parentPath, u8 mode
 		return GF_NOT_SUPPORTED;
 #endif
 	} else if (!strncmp(location, "gmem://", 7) || !strncmp(location, "gfio://", 7)) {
-		*outDataMap = gf_isom_fdm_new(location, GF_ISOM_DATA_MAP_READ);
+		//gmem blobs are read-only by design, only gfio resources can honor write requests
+		u8 map_mode = GF_ISOM_DATA_MAP_READ;
+		if ((!strncmp(location, "gfio://", 7)) && (mode == GF_ISOM_DATA_MAP_WRITE)) map_mode = mode;
+		*outDataMap = gf_isom_fdm_new(location, map_mode);
 		if (! (*outDataMap)) {
 			return GF_IO_ERR;
 		}
