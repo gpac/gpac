@@ -665,9 +665,10 @@ void gf_scene_remove_object(GF_Scene *scene, GF_ObjectManager *odm, u32 for_shut
 				GF_ProtoLink *pl;
 				u32 j=0;
 				while ((pl = (GF_ProtoLink *)gf_list_enum(scene->extern_protos, &j))) {
+					/*the object may be shared by several proto links (URLs differing
+					only in their fragment resolve to the same object), detach them all*/
 					if (pl->mo==obj) {
 						pl->mo = NULL;
-						break;
 					}
 				}
 #endif
