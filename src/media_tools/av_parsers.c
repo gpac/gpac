@@ -6202,6 +6202,7 @@ static s32 gf_avc_read_sps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 subs
 
 			if (gf_bs_read_int_log(bs, 1, "svc_vui_parameters_present")) {
 				u32 vui_ext_num_entries_minus1 = gf_bs_read_ue_log(bs, "vui_ext_num_entries_minus1");
+				if (vui_ext_num_entries_minus1 > 255) vui_ext_num_entries_minus1 = 255;
 
 				for (i = 0; i <= vui_ext_num_entries_minus1; i++) {
 					u8 vui_ext_nal_hrd_parameters_present_flag, vui_ext_vcl_hrd_parameters_present_flag, vui_ext_timing_info_present_flag;
@@ -6226,6 +6227,9 @@ static s32 gf_avc_read_sps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 subs
 						gf_bs_read_int_log(bs, 1, "vui_ext_low_delay_hrd_flag");
 					}
 					gf_bs_read_int_log(bs, 1, "vui_ext_pic_struct_present_flag");
+					if (gf_bs_is_overflow(bs)) {
+						AVC_SPS_BROKEN
+					}
 				}
 			}
 		}
@@ -6327,13 +6331,20 @@ static s32 gf_avc_read_pps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 nal_
 		u32 iGroup;
 		pps->mb_slice_group_map_type = gf_bs_read_ue_log(bs, "mb_slice_group_map_type");
 		if (pps->mb_slice_group_map_type == 0) {
-			for (iGroup = 0; iGroup <= pps->slice_group_count - 1; iGroup++)
+			for (iGroup = 0; iGroup <= pps->slice_group_count - 1; iGroup++) {
 				gf_bs_read_ue_log_idx(bs, "run_length_minus1", iGroup);
+				if (gf_bs_is_overflow(bs)) {
+					AVC_PPS_BROKEN
+				}
+			}
 		}
 		else if (pps->mb_slice_group_map_type == 2) {
 			for (iGroup = 0; iGroup < pps->slice_group_count - 1; iGroup++) {
 				gf_bs_read_ue_log_idx(bs, "top_left", iGroup);
 				gf_bs_read_ue_log_idx(bs, "bottom_right", iGroup);
+				if (gf_bs_is_overflow(bs)) {
+					AVC_PPS_BROKEN
+				}
 			}
 		}
 		else if (pps->mb_slice_group_map_type == 3 || pps->mb_slice_group_map_type == 4 || pps->mb_slice_group_map_type == 5) {
@@ -6345,6 +6356,9 @@ static s32 gf_avc_read_pps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 nal_
 			pps->pic_size_in_map_units_minus1 = gf_bs_read_ue_log(bs, "pic_size_in_map_units_minus1");
 			for (i = 0; i <= pps->pic_size_in_map_units_minus1; i++) {
 				gf_bs_read_int_log_idx(bs, (u32)ceil(log(pps->slice_group_count) / log(2)), "slice_group_id", i);
+				if (gf_bs_is_overflow(bs)) {
+					AVC_PPS_BROKEN
+				}
 			}
 		}
 	}
@@ -6480,6 +6494,7 @@ static void avc_pred_weight_table(GF_BitStream *bs, u32 slice_type, u32 ChromaAr
 					gf_bs_read_se_log_idx2(bs, "chroma_offset_l0", i, j);
 				}
 		}
+		if (gf_bs_is_overflow(bs)) return;
 	}
 	if (slice_type % 5 == 1) {
 		for (i = 0; i <= num_ref_idx_l1_active_minus1; i++) {
@@ -6495,6 +6510,7 @@ static void avc_pred_weight_table(GF_BitStream *bs, u32 slice_type, u32 ChromaAr
 					}
 				}
 			}
+			if (gf_bs_is_overflow(bs)) return;
 		}
 	}
 }
@@ -6582,8 +6598,10 @@ static s32 avc_parse_slice(GF_BitStream *bs, AVCState *avc, Bool svc_idr_flag, A
 		Bool num_ref_idx_active_override_flag = gf_bs_read_int_log(bs, 1, "num_ref_idx_active_override_flag");
 		if (num_ref_idx_active_override_flag) {
 			num_ref_idx_l0_active_minus1 = gf_bs_read_ue_log(bs, "num_ref_idx_l0_active_minus1");
+			if (num_ref_idx_l0_active_minus1 > 31) num_ref_idx_l0_active_minus1 = 31;
 			if (si->slice_type % 5 == GF_AVC_TYPE_B) {
 				num_ref_idx_l1_active_minus1 = gf_bs_read_ue_log(bs, "num_ref_idx_l1_active_minus1");
+				if (num_ref_idx_l1_active_minus1 > 31) num_ref_idx_l1_active_minus1 = 31;
 			}
 		}
 	}
@@ -7313,6 +7331,7 @@ static void sub_layer_hrd_parameters(GF_BitStream *bs, int subLayerId, u32 cpb_c
 			gf_bs_read_ue_log_idx3(bs, "bit_rate_du_value_minus1", idx1, idx2, i);
 		}
 		gf_bs_read_int_log_idx3(bs, 1, "cbr_flag", idx1, idx2, i);
+		if (gf_bs_is_overflow(bs)) return;
 	}
 }
 
@@ -7358,6 +7377,7 @@ static void hevc_parse_hrd_parameters(GF_BitStream *bs, Bool commonInfPresentFla
 			low_delay_hrd_flag_i = gf_bs_read_int_log_idx(bs, 1, "low_delay_hrd_flag", idx);
 		if (!low_delay_hrd_flag_i) {
 			cpb_cnt_minus1_i = gf_bs_read_ue_log_idx(bs, "cpb_cnt_minus1", idx);
+			if (cpb_cnt_minus1_i > 31) cpb_cnt_minus1_i = 31;
 		}
 		if (nal_hrd_parameters_present_flag) {
 			sub_layer_hrd_parameters(bs, i, cpb_cnt_minus1_i, sub_pic_hrd_params_present_flag, idx, i);
@@ -8455,6 +8475,7 @@ s32 hevc_parse_slice_segment(GF_BitStream *bs, HEVCState *hevc, HEVCSliceInfo *s
 
 	if (pps->tiles_enabled_flag || pps->entropy_coding_sync_enabled_flag) {
 		u32 num_entry_point_offsets = gf_bs_read_ue_log(bs, "num_entry_point_offsets");
+		if (num_entry_point_offsets > 1024) num_entry_point_offsets = 1024;
 		if (num_entry_point_offsets > 0) {
 			u32 offset = gf_bs_read_ue_log(bs, "offset") + 1;
 			u32 segments = offset >> 4;
@@ -8471,6 +8492,7 @@ s32 hevc_parse_slice_segment(GF_BitStream *bs, HEVCState *hevc, HEVCSliceInfo *s
 					/* res += */ gf_bs_read_int(bs, remain);
 				}
 				// entry_point_offset = val + 1; // +1; // +1 to get the size
+				if (gf_bs_is_overflow(bs)) return -1;
 			}
 		}
 	}
@@ -9274,6 +9296,7 @@ static Bool hevc_parse_vps_extension(HEVC_VPS *vps, GF_BitStream *bs)
 			while ((1 << nb_bits) < (num_layers_in_tree_partition[j] + 1))
 				nb_bits++;
 			gf_bs_read_int_log_idx2(bs, nb_bits, "highest_layer_idx_plus1", i, j);
+			if (gf_bs_is_overflow(bs)) return GF_FALSE;
 		}
 
 
@@ -9893,9 +9916,13 @@ static s32 gf_hevc_read_sps_bs_internal(GF_BitStream *bs, HEVCState *hevc, u8 la
 	sps->long_term_ref_pics_present_flag = gf_bs_read_int_log(bs, 1, "long_term_ref_pics_present_flag");
 	if (sps->long_term_ref_pics_present_flag) {
 		sps->num_long_term_ref_pic_sps = gf_bs_read_ue_log(bs, "num_long_term_ref_pic_sps");
+		if (sps->num_long_term_ref_pic_sps > 32) sps->num_long_term_ref_pic_sps = 32;
 		for (i = 0; i < sps->num_long_term_ref_pic_sps; i++) {
 			gf_bs_read_int_log_idx(bs, sps->log2_max_pic_order_cnt_lsb, "lt_ref_pic_poc_lsb_sps", i);
 			gf_bs_read_int_log_idx(bs, 1, "used_by_curr_pic_lt_sps_flag", i);
+			if (gf_bs_is_overflow(bs)) {
+				HEVC_SPS_BROKEN
+			}
 		}
 	}
 	sps->temporal_mvp_enable_flag = gf_bs_read_int_log(bs, 1, "temporal_mvp_enable_flag");
@@ -10163,9 +10190,13 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 		if (flag) {
 			gf_bs_read_ue_log(bs, "diff_cu_chroma_qp_offset_depth");
 			u32 nb_chroma = 1 + gf_bs_read_ue_log(bs, "chroma_qp_offset_list_len_minus1");
+			if (nb_chroma > 64) nb_chroma = 64;
 			for (i=0; i<nb_chroma; i++) {
 				gf_bs_read_se_log_idx(bs, "cb_qp_offset_list", i);
 				gf_bs_read_se_log_idx(bs, "cr_qp_offset_list", i);
+				if (gf_bs_is_overflow(bs)) {
+					HEVC_PPS_BROKEN
+				}
 			}
 		}
 		gf_bs_read_ue_log(bs, "log2_sao_offset_scale_luma");
@@ -10177,6 +10208,7 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 			gf_bs_read_int_log(bs, 6, "pps_scaling_list_ref_layer_id");
 		}
 		u32 nb_refs = gf_bs_read_ue_log(bs, "num_ref_loc_offsets");
+		if (nb_refs > 64) nb_refs = 64;
 		for (i=0; i<nb_refs; i++) {
 			gf_bs_read_int_log_idx(bs, 6, "ref_loc_offset_layer_id", i);
 			if (gf_bs_read_int_log_idx(bs, 1, "scaled_ref_layer_offset_present_flag", i)) {
@@ -10197,11 +10229,18 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 				gf_bs_read_ue_log_idx(bs, "phase_hor_chroma_plus8", i);
 				gf_bs_read_ue_log_idx(bs, "phase_ver_chroma_plus8", i);
 			}
+			if (gf_bs_is_overflow(bs)) {
+				HEVC_PPS_BROKEN
+			}
 		}
 		if (gf_bs_read_int_log(bs, 1, "colour_mapping_enabled_flag")) {
 			u32 nb_vals = gf_bs_read_ue_log(bs, "num_cm_ref_layers_minus1");
+			if (nb_vals > 64) nb_vals = 64;
 			for (i=0; i<nb_vals; i++) {
 				gf_bs_read_int_log_idx(bs, 6, "cm_ref_layer_id", i);
+				if (gf_bs_is_overflow(bs)) {
+					HEVC_PPS_BROKEN
+				}
 			}
 			u32 cm_octant_depth = gf_bs_read_int_log(bs, 2, "cm_octant_depth");
 			u32 cm_y_part_num_log2 = gf_bs_read_int_log(bs, 2, "cm_y_part_num_log2");
@@ -10238,6 +10277,9 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 						u32 j, depthMaxValue = (1 << (pps_bit_depth_for_depth_layers) ) - 1;
 						for (j=0; j<depthMaxValue; j++) {
 							gf_bs_read_int_log_idx2(bs, 1, "dlt_value_flag", i, j);
+							if (gf_bs_is_overflow(bs)) {
+								HEVC_PPS_BROKEN
+							}
 						}
 					} else {
 						u32 num_val_delta_dlt = gf_bs_read_int_log_idx(bs, pps_bit_depth_for_depth_layers, "num_val_delta_dlt", i);
@@ -10262,10 +10304,16 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 								while ( val >>= 1) nb_bits++;
 								for (k=1; k<num_val_delta_dlt; k++) {
 									gf_bs_read_int_log_idx2(bs, nb_bits, "delta_val_diff_minus_min", i, k);
+									if (gf_bs_is_overflow(bs)) {
+										HEVC_PPS_BROKEN
+									}
 								}
 							}
 						}
 					}
+				}
+				if (gf_bs_is_overflow(bs)) {
+					HEVC_PPS_BROKEN
 				}
 			}
 		}
@@ -10280,6 +10328,7 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 		}
 		if (gf_bs_read_int_log(bs, 1, "pps_palette_predictor_initializers_present_flag")) {
 			u32 pps_num_palette_predictor_initializers = gf_bs_read_ue_log(bs, "pps_num_palette_predictor_initializers");
+			if (pps_num_palette_predictor_initializers > 128) pps_num_palette_predictor_initializers = 128;
 			if (pps_num_palette_predictor_initializers>0) {
 				Bool mono_flag = gf_bs_read_int_log(bs, 1, "monochrome_palette_flag");
 				u32 luma_bpp = 8 + gf_bs_read_ue_log(bs, "luma_bit_depth_entry");
@@ -10290,6 +10339,9 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 				for (i=0; i<numComps; i++) {
 					for (j=0; j<pps_num_palette_predictor_initializers; j++) {
 						gf_bs_read_int_log_idx2(bs, i ? chroma_bpp : luma_bpp, "pps_palette_predictor_initializer", i, j);
+						if (gf_bs_is_overflow(bs)) {
+							HEVC_PPS_BROKEN
+						}
 					}
 				}
 			}
@@ -12305,6 +12357,7 @@ static void vvc_parse_general_timing_hrd_parameters(GF_BitStream *bs, VVC_SPS *s
 		if (*general_du_hrd_params_present_flag)
 			gf_bs_read_int_log(bs, 4, "cpb_size_du_scale");
 		*hrd_cpb_cnt_minus1 = gf_bs_read_ue_log(bs, "hrd_cpb_cnt_minus1");
+		if (*hrd_cpb_cnt_minus1 > 31) *hrd_cpb_cnt_minus1 = 31;
 	}
 }
 
@@ -12319,6 +12372,7 @@ static void vvc_parse_sublayer_hrd_parameters(GF_BitStream *bs, u32 subLayerId, 
 			gf_bs_read_ue_log_idx2(bs, "bit_rate_du_value_minus1", subLayerId, j);
 		}
 		gf_bs_read_int_log_idx2(bs, 1, "cbr_flag", subLayerId, j);
+		if (gf_bs_is_overflow(bs)) return;
 	}
 }
 
@@ -12957,6 +13011,7 @@ static s32 gf_vvc_read_pps_bs_internal(GF_BitStream *bs, VVCState *vvc)
 
 		if (pps->rect_slice_flag && !pps->single_slice_per_subpic_flag) {
 			pps->num_slices_in_pic = 1 + gf_bs_read_ue_log(bs, "pps_num_slices_in_pic_minus1");
+			if (pps->num_slices_in_pic > 1024) pps->num_slices_in_pic = 1024;
 			u8 tile_idx_delta_present_flag = 0;
 			if (pps->num_slices_in_pic > 1) {
 				tile_idx_delta_present_flag = gf_bs_read_int_log(bs, 1, "pps_tile_idx_delta_present_flag");
@@ -12984,12 +13039,18 @@ static s32 gf_vvc_read_pps_bs_internal(GF_BitStream *bs, VVCState *vvc)
 					u32 j, num_exp_slices_in_tile = gf_bs_read_ue_log_idx(bs, "pps_num_exp_slices_in_tile", i);
 					for (j=0; j<num_exp_slices_in_tile; j++) {
 						gf_bs_read_ue_log_idx2 (bs, "pps_exp_slice_height_in_ctus_minus1", i, j);
+						if (gf_bs_is_overflow(bs)) {
+							VVC_PPS_BROKEN
+						}
 					}
 					//TODO FIXME i += NumSlicesInTile[ i ] − 1
 				}
 
 				if (tile_idx_delta_present_flag && (i < pps->num_slices_in_pic)) {
 					gf_bs_read_se_log_idx(bs, "pps_tile_idx_delta_val", i);
+				}
+				if (gf_bs_is_overflow(bs)) {
+					VVC_PPS_BROKEN
 				}
 
 			}
@@ -13032,11 +13093,15 @@ static s32 gf_vvc_read_pps_bs_internal(GF_BitStream *bs, VVCState *vvc)
 		pps->cu_chroma_qp_offset_list_enabled_flag = gf_bs_read_int_log(bs, 1, "pps_cu_chroma_qp_offset_list_enabled_flag");
 		if (pps->cu_chroma_qp_offset_list_enabled_flag) {
 			u32 pps_chroma_qp_offset_list_len = 1 + gf_bs_read_ue_log(bs, "pps_chroma_qp_offset_list_len_minus1");
+			if (pps_chroma_qp_offset_list_len > 64) pps_chroma_qp_offset_list_len = 64;
 			for (i=0; i<pps_chroma_qp_offset_list_len; i++) {
 				gf_bs_read_se_log_idx(bs, "pps_cb_qp_offset_list", i);
 				gf_bs_read_se_log_idx(bs, "pps_cr_qp_offset_list", i);
 				if (joint_cbcr_qp_offset_present_flag) {
 					gf_bs_read_se_log_idx(bs, "pps_joint_cbcr_qp_offset_list", i);
+				}
+				if (gf_bs_is_overflow(bs)) {
+					VVC_PPS_BROKEN
 				}
 			}
 		}
@@ -13322,12 +13387,22 @@ static s32 vvc_parse_picture_header(GF_BitStream *bs, VVCState *vvc, VVCSliceInf
 	if (si->sps->virtual_boundaries_enabled_flag && !si->sps->virtual_boundaries_present_flag) {
 		if (gf_bs_read_int_log(bs, 1, "ph_virtual_boundaries_present_flag")) {
 			u32 i, nb_virt_boundaries = gf_bs_read_ue_log(bs, "ph_num_ver_virtual_boundaries");
+			if (nb_virt_boundaries > MAX_SPS_VIRTUAL_BOUNDARIES) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[VVC] ph_num_ver_virtual_boundaries value %u is above max (%u)\n", nb_virt_boundaries, MAX_SPS_VIRTUAL_BOUNDARIES));
+				return -1;
+			}
 			for (i=0; i<nb_virt_boundaries; i++) {
 				gf_bs_read_ue_log_idx(bs, "ph_virtual_boundary_pos_x_minus1", i);
+				if (gf_bs_is_overflow(bs)) return -1;
 			}
 			nb_virt_boundaries = gf_bs_read_ue_log(bs, "ph_num_hor_virtual_boundaries");
+			if (nb_virt_boundaries > MAX_SPS_VIRTUAL_BOUNDARIES) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[VVC] ph_num_hor_virtual_boundaries value %u is above max (%u)\n", nb_virt_boundaries, MAX_SPS_VIRTUAL_BOUNDARIES));
+				return -1;
+			}
 			for (i=0; i<nb_virt_boundaries; i++) {
 				gf_bs_read_ue_log_idx(bs, "ph_virtual_boundary_pos_x_minus1", i);
+				if (gf_bs_is_overflow(bs)) return -1;
 			}
 		}
 	}
@@ -13446,9 +13521,11 @@ static s32 vvc_parse_picture_header(GF_BitStream *bs, VVCState *vvc, VVCSliceInf
 	}
 	if (si->pps->picture_header_extension_present_flag) {
 		u32 i=0, num_ext = gf_bs_read_ue_log(bs, "ph_extension_length");
+		if (num_ext > 4096) num_ext = 4096;
 		while (i<num_ext) {
 			gf_bs_read_int_log_idx(bs, 8, "ph_extension_data_byte", i);
 			i++;
+			if (gf_bs_is_overflow(bs)) return -1;
 		}
 	}
 	return 0;
@@ -13848,9 +13925,11 @@ static s32 vvc_parse_slice(GF_BitStream *bs, VVCState *vvc, VVCSliceInfo *si)
 	}
 	if (si->pps->slice_header_extension_present_flag) {
 		u32 j=0, slice_header_extension_length = gf_bs_read_ue_log(bs, "sh_slice_header_extension_length");
+		if (slice_header_extension_length > 4096) slice_header_extension_length = 4096;
 		while (j<slice_header_extension_length) {
 			gf_bs_read_int_log_idx(bs, 8, "sh_slice_header_extension_data_byte", j);
 			j++;
+			if (gf_bs_is_overflow(bs)) return -1;
 		}
 	}
 
@@ -15928,6 +16007,7 @@ static Bool gf_ac4_substream_group_info(GF_BitStream *bs,
 				gf_ac4_hsf_ext_substream_info(bs, substream, ginfo->b_substreams_present);
 				gf_list_add(ginfo->substreams, substream);
 			}
+			if (gf_bs_is_overflow(bs)) return GF_FALSE;
 		}
 	}
 	else {
@@ -15990,6 +16070,7 @@ static Bool gf_ac4_substream_group_info(GF_BitStream *bs,
 			}
 
 			ginfo->immersive_audio_indicator |= substream->b_ajoc;
+			if (gf_bs_is_overflow(bs)) return GF_FALSE;
 		}
 	}
 
@@ -16023,6 +16104,7 @@ static Bool gf_ac4_presentation_config_ext_info(GF_BitStream *bs,
 	}
 	for (i = 0; i < pinfo->n_skip_bytes; i++) {
 		gf_bs_read_int_log(bs, 8, "reserved");
+		if (gf_bs_is_overflow(bs)) return GF_FALSE;
 	}
 	return GF_TRUE;
 }
@@ -17685,6 +17767,7 @@ static Bool gf_ac4_oamd_dyndata_single(GF_BitStream *bs, GF_AC4SubStream *substr
 		n_alt_data_sets = gf_bs_read_int_log(bs, 2, "n_alt_data_sets");
 		if (n_alt_data_sets == 3) {
 			n_alt_data_sets += gf_ac4_variable_bits(bs, 2);
+			if (n_alt_data_sets > 256) n_alt_data_sets = 256;
 		}
 		for (s = 0; s < n_alt_data_sets; s++) {
 			b_keep = gf_bs_read_int_log(bs, 1, "b_keep");
@@ -17724,8 +17807,10 @@ static Bool gf_ac4_oamd_dyndata_single(GF_BitStream *bs, GF_AC4SubStream *substr
 				skip_bits = skip_bits - gf_ac4_ext_prec_alt_pos(bs, n_objs, b_keep, obj_type, b_lfe);
 				for (i = 0; i < skip_bits; i++) {
 					gf_bs_read_int_log(bs, 1, "skip_data");
+					if (gf_bs_is_overflow(bs)) return GF_FALSE;
 				}
 			}
+			if (gf_bs_is_overflow(bs)) return GF_FALSE;
 		}
 	}
 	return GF_TRUE;
@@ -17802,6 +17887,7 @@ static Bool gf_ac4_presentation_substream(GF_BitStream *bs, GF_AC4PresentationV1
 		n_targets = gf_bs_read_int_log(bs, 2, "n_targets_minus1") + 1;
 		if (n_targets == 4) {
 			n_targets += gf_ac4_variable_bits(bs, 2);
+			if (n_targets > 256) n_targets = 256;
 		}
 		for (t = 0; t < n_targets; t++) {
 			gf_bs_read_int_log(bs, 3, "target_level");
@@ -17822,6 +17908,7 @@ static Bool gf_ac4_presentation_substream(GF_BitStream *bs, GF_AC4PresentationV1
 					}
 				}
 			}
+			if (gf_bs_is_overflow(bs)) return GF_FALSE;
 		}
 	}
 

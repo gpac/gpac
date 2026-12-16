@@ -4,6 +4,8 @@
 
 #include <gpac/bitstream.h>
 #include <gpac/internal/media_dev.h>
+#include <gpac/avparse.h>
+#include <gpac/mpeg4_odf.h>
 
 unittest(avc_pps_weighted_bipred_idc)
 {
@@ -123,7 +125,352 @@ unittest(av1_annexb_partial_temporal_unit)
 #endif
 }
 
+static void write_truncated_avc_pps_slice_groups(u8 **out, u32 *out_size)
+{
+	GF_BitStream *bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+	u32 sz;
+	gf_bs_write_u8(bs, 0x68);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_ue(bs, 0xFFFF);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_align(bs);
+	sz = (u32) ((gf_bs_get_position(bs) + 7) / 8);
+	gf_bs_get_content(bs, out, out_size);
+	gf_bs_del(bs);
+	*out = gf_realloc(*out, sz);
+	*out_size = sz;
+}
+
+unittest(avc_pps_truncated_slice_groups)
+{
+	AVCState *avc;
+	s32 pps_id;
+	u8 *nal;
+	u32 nal_size;
+	GF_BitStream *bs;
+
+	write_truncated_avc_pps_slice_groups(&nal, &nal_size);
+	GF_SAFEALLOC(avc, AVCState)
+	avc->sps[0].state = 1;
+
+	bs = gf_bs_new(nal, nal_size, GF_BITSTREAM_READ);
+	pps_id = gf_avc_read_pps_bs(bs, avc);
+	gf_bs_del(bs);
+
+	assert_equal(pps_id, -1, "%d");
+
+	gf_free(avc);
+	gf_free(nal);
+}
+
+static void write_truncated_hevc_sps_long_term_refs(u8 **out, u32 *out_size)
+{
+	GF_BitStream *bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+
+	gf_bs_write_u16(bs, 0x4201);
+
+	gf_bs_write_int(bs, 0, 4);
+	gf_bs_write_int(bs, 0, 3);
+	gf_bs_write_int(bs, 1, 1);
+
+	gf_bs_write_int(bs, 0, 2);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 1, 5);
+	gf_bs_write_int(bs, 0x60000000, 32);
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_long_int(bs, 0, 44);
+	gf_bs_write_int(bs, 120, 8);
+
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 1);
+	gf_bs_write_ue(bs, 16);
+	gf_bs_write_ue(bs, 16);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+
+	gf_bs_write_ue(bs, 0);
+
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_ue(bs, 0xFFFFF);
+
+	gf_bs_align(bs);
+	{
+		u32 sz = (u32) ((gf_bs_get_position(bs) + 7) / 8);
+		gf_bs_get_content(bs, out, out_size);
+		gf_bs_del(bs);
+		*out = gf_realloc(*out, sz);
+		*out_size = sz;
+	}
+}
+
+unittest(hevc_sps_truncated_long_term_ref_pics)
+{
+	HEVCState *hevc;
+	s32 sps_id;
+	u8 *nal;
+	u32 nal_size;
+
+	write_truncated_hevc_sps_long_term_refs(&nal, &nal_size);
+	GF_SAFEALLOC(hevc, HEVCState)
+
+	sps_id = gf_hevc_read_sps(nal, nal_size, hevc);
+
+	assert_equal(sps_id, -1, "%d");
+
+	gf_free(hevc);
+	gf_free(nal);
+}
+
+static void write_truncated_hevc_pps_chroma_qp_list(u8 **out, u32 *out_size)
+{
+	GF_BitStream *bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+
+	gf_bs_write_int(bs, 0x44, 8);
+	gf_bs_write_int(bs, 0x01, 8);
+
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 3);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_se(bs, 0);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_se(bs, 0);
+	gf_bs_write_se(bs, 0);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_int(bs, 0, 1);
+
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 4);
+
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0xFFFF);
+
+	gf_bs_align(bs);
+	{
+		u32 sz = (u32) ((gf_bs_get_position(bs) + 7) / 8);
+		gf_bs_get_content(bs, out, out_size);
+		gf_bs_del(bs);
+		*out = gf_realloc(*out, sz);
+		*out_size = sz;
+	}
+}
+
+unittest(hevc_pps_truncated_chroma_qp_list)
+{
+	HEVCState *hevc;
+	s32 pps_id;
+	u8 *nal;
+	u32 nal_size;
+
+	write_truncated_hevc_pps_chroma_qp_list(&nal, &nal_size);
+	GF_SAFEALLOC(hevc, HEVCState)
+
+	pps_id = gf_hevc_read_pps(nal, nal_size, hevc);
+
+	assert_equal(pps_id, -1, "%d");
+
+	gf_free(hevc);
+	gf_free(nal);
+}
+
+static void write_truncated_vvc_pps_slices(u8 **out, u32 *out_size)
+{
+	GF_BitStream *bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 6);
+	gf_bs_write_int(bs, 16, 5);
+	gf_bs_write_int(bs, 1, 3);
+
+	gf_bs_write_int(bs, 0, 6);
+	gf_bs_write_int(bs, 0, 4);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_ue(bs, 64);
+	gf_bs_write_ue(bs, 32);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 2);
+	gf_bs_write_ue(bs, 1);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_ue(bs, 0);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_ue(bs, 0x3FFFFFFF);
+
+	gf_bs_align(bs);
+	{
+		u32 sz = (u32) ((gf_bs_get_position(bs) + 7) / 8);
+		gf_bs_get_content(bs, out, out_size);
+		gf_bs_del(bs);
+		*out = gf_realloc(*out, sz);
+		*out_size = sz;
+	}
+}
+
+unittest(vvc_pps_truncated_slices_in_pic)
+{
+	VVCState *vvc;
+	s32 ret;
+	u8 *nal, nal_unit_type, temporal_id, layer_id;
+	u32 nal_size;
+	GF_BitStream *bs;
+
+	write_truncated_vvc_pps_slices(&nal, &nal_size);
+	GF_SAFEALLOC(vvc, VVCState)
+
+	bs = gf_bs_new(nal, nal_size, GF_BITSTREAM_READ);
+	ret = gf_vvc_parse_nalu_bs(bs, vvc, &nal_unit_type, &temporal_id, &layer_id);
+	gf_bs_del(bs);
+
+	assert_equal(ret, -1, "%d");
+
+	gf_free(vvc);
+	gf_free(nal);
+}
+
+static u8 *write_truncated_ac4_substream_group(u32 *out_size)
+{
+	GF_BitStream *bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+	u8 *buf = NULL;
+	u32 size = 0;
+	u32 i;
+
+	gf_bs_write_u16(bs, 0xAC40);
+	gf_bs_write_int(bs, 0x0040, 16);
+
+	gf_bs_write_int(bs, 2, 2);
+	gf_bs_write_int(bs, 0, 10);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 4);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+
+	gf_bs_write_int(bs, 1, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 3);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 2);
+	gf_bs_write_int(bs, 0, 3);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 2);
+	gf_bs_write_int(bs, 0, 2);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 3);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 2);
+
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 3, 2);
+	for (i = 0; i < 10; i++) {
+		gf_bs_write_int(bs, 3, 2);
+		gf_bs_write_int(bs, 1, 1);
+	}
+	gf_bs_write_int(bs, 0, 2);
+	gf_bs_write_int(bs, 0, 1);
+	gf_bs_write_int(bs, 1, 1);
+
+	gf_bs_align(bs);
+	{
+		u32 sz = (u32) ((gf_bs_get_position(bs) + 7) / 8);
+		gf_bs_get_content(bs, &buf, &size);
+		gf_bs_del(bs);
+		buf = gf_realloc(buf, sz);
+		size = sz;
+	}
+	*out_size = size;
+	return buf;
+}
+
+unittest(ac4_truncated_substream_group)
+{
+	GF_AC4Config cfg;
+	Bool ret;
+	u8 *frame;
+	u32 frame_size;
+	GF_BitStream *bs;
+
+	frame = write_truncated_ac4_substream_group(&frame_size);
+	memset(&cfg, 0, sizeof(cfg));
+
+	bs = gf_bs_new(frame, frame_size, GF_BITSTREAM_READ);
+	ret = gf_ac4_parser_bs(bs, &cfg, GF_TRUE, GF_FALSE);
+	gf_bs_del(bs);
+
+	assert_true(!ret);
+
+	gf_odf_ac4_cfg_clean_list(&cfg);
+	gf_free(frame);
+}
+
 #else
 unittest_disabled(avc_pps_weighted_bipred_idc, "AV parsers disabled")
 unittest_disabled(av1_annexb_partial_temporal_unit, "AV parsers disabled")
+unittest_disabled(avc_pps_truncated_slice_groups, "AV parsers disabled")
+unittest_disabled(hevc_sps_truncated_long_term_ref_pics, "AV parsers disabled")
+unittest_disabled(hevc_pps_truncated_chroma_qp_list, "AV parsers disabled")
+unittest_disabled(vvc_pps_truncated_slices_in_pic, "AV parsers disabled")
+unittest_disabled(ac4_truncated_substream_group, "AV parsers disabled")
 #endif // !defined(GPAC_DISABLE_AV_PARSERS)
