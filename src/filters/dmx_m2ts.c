@@ -860,7 +860,6 @@ static GFINLINE u64 m2tsdmx_translate_ts(GF_M2TSDmxCtx *ctx, GF_M2TS_Program *pr
 	if ((prog->last_pcr_value > 9*GF_M2TS_MAX_PCR/10) && (inTS < GF_M2TS_MAX_PCR_90K/10))
 		inTS += GF_M2TS_MAX_PCR_90K;
 
-	gf_assert((s64) inTS + prog->pcr_base_offset/300 >= 0);
 	//we may dispatch a PES received before a PCR loop because we dispatch pes once the full packet is received
 	//the TS will be in old base but the PCR in the new one (pcr_base_offset incremented)
 	if ((GF_M2TS_MAX_PCR_90K < 20000 + inTS) && (prog->last_pcr_value<27000000)) {
@@ -1211,7 +1210,6 @@ static void m2tsdmx_on_event(GF_M2TS_Demuxer *ts, u32 evt_type, void *param)
 		//we forward the PCR on each pid
 		opcr = pcr = ((GF_M2TS_PES_PCK *) param)->PTS;
 		if (ctx->mappcr) {
-			gf_assert((s64)pcr + pck->stream->program->pcr_base_offset >= 0);
 			pcr += pck->stream->program->pcr_base_offset;
 		}
 		pcr /= 300;
