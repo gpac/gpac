@@ -81,6 +81,7 @@ typedef struct
 	u32 nb_bits_per_address_dst;
 	u32 out_width, out_height, coded_width, coded_height;
 	u32 crop_left, crop_right, crop_top, crop_bottom;
+	u32 target_crop_right, target_crop_bottom;
 	u8 *buffer_nal, *buffer_nal_no_epb, *buffer_nal_in_no_epb;
 	u32 buffer_nal_alloc, buffer_nal_no_epb_alloc, buffer_nal_in_no_epb_alloc;
 	GF_BitStream *bs_au_in;
@@ -449,7 +450,7 @@ static GF_Err hevcmerge_rewrite_config(GF_HEVCMergeCtx *ctx, GF_FilterPid *opid,
 				u32 outSize=0;
 				u8 sps_level_idc = 0;
 				hevc_rewrite_sps(sl->data, sl->size, ctx->coded_width, ctx->coded_height,
-					ctx->crop_left, ctx->crop_right, ctx->crop_top, ctx->crop_bottom,
+					ctx->crop_left, ctx->crop_right + ctx->target_crop_right, ctx->crop_top, ctx->crop_bottom + ctx->target_crop_bottom,
 					ctx->nb_cols, ctx->nb_rows ? ctx->nb_rows : 1, &outSPS, &outSize, ctx->minl, &sps_level_idc);
 				if (sps_level_idc > max_level_idc) max_level_idc = sps_level_idc;
 				gf_free(sl->data);
@@ -592,10 +593,22 @@ void hevcmerge_build_srdmap(GF_HEVCMergeCtx *ctx, Bool use_abs_pos)
 		tile_x = nb_cols * ctx->max_CU_width;
 		tile_y = nb_rows * ctx->max_CU_height;
 
-		vals[8*i+4] = (tile_x * ctx->out_width) / ctx->out_width;
-		vals[8*i+5] = (tile_y * ctx->out_height) / ctx->out_height;
-		vals[8*i+6] = (tile->width * ctx->out_width) / ctx->out_width;
-		vals[8*i+7] = (tile->height * ctx->out_height) / ctx->out_height;
+		s32 dst_x = tile_x, dst_y = tile_y;
+		s32 dst_w = tile->width, dst_h = tile->height;
+		if (dst_x >= (s32) ctx->out_width) {
+			dst_w = 0;
+		} else if (dst_x + dst_w > (s32) ctx->out_width) {
+			dst_w = (s32) ctx->out_width - dst_x;
+		}
+		if (dst_y >= (s32) ctx->out_height) {
+			dst_h = 0;
+		} else if (dst_y + dst_h > (s32) ctx->out_height) {
+			dst_h = (s32) ctx->out_height - dst_y;
+		}
+		vals[8*i+4] = dst_x;
+		vals[8*i+5] = dst_y;
+		vals[8*i+6] = dst_w;
+		vals[8*i+7] = dst_h;
 	}
 	if (srd_map_valid)
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_SRD_MAP, &srdmap);
@@ -649,6 +662,7 @@ static GF_Err hevcmerge_rebuild_grid(GF_HEVCMergeCtx *ctx, GF_FilterPid *pid)
 	u32 min_rel_pos_x = (u32) -1;
 	u32 min_rel_pos_y = (u32) -1;
 	u32 i, j, max_cols, nb_pids = gf_list_count(ctx->pids);
+	u32 target_width, target_height;
 
 	// SPS not yet parsed (hev1 stream with in-band parameter sets) — defer grid setup
 	if (!ctx->max_CU_width) return GF_OK;
@@ -998,6 +1012,9 @@ static GF_Err hevcmerge_rebuild_grid(GF_HEVCMergeCtx *ctx, GF_FilterPid *pid)
 			ctx->crop_bottom = MAX(ctx->crop_bottom, sps->cw_bottom);
 		}
 	}
+	target_width = ctx->out_width;
+	target_height = ctx->out_height;
+	ctx->target_crop_right = ctx->target_crop_bottom = 0;
 	{
 		HEVCTilePidCtx *first = gf_list_get(ctx->pids, 0);
 		HEVC_SPS *sps = &first->hevc_state.sps[first->sps_id];
@@ -1005,6 +1022,39 @@ static GF_Err hevcmerge_rebuild_grid(GF_HEVCMergeCtx *ctx, GF_FilterPid *pid)
 		u32 sub_height = (sps->chroma_format_idc == 1) ? 2 : 1;
 		ctx->coded_width = ctx->out_width + sub_width * (ctx->crop_left + ctx->crop_right);
 		ctx->coded_height = ctx->out_height + sub_height * (ctx->crop_top + ctx->crop_bottom);
+
+		//grid reconstruction may expose a visible size smaller than the tiled coded grid
+		//(HEIF images with cropped last row/column); use the shared original size as target
+		const GF_PropertyValue *orig = gf_filter_pid_get_property(first->pid, GF_PROP_PID_ORIG_SIZE);
+		if (orig && (orig->type==GF_PROP_VEC2I) && orig->value.vec2i.x && orig->value.vec2i.y) {
+			u32 orig_w = orig->value.vec2i.x;
+			u32 orig_h = orig->value.vec2i.y;
+			Bool same_size = GF_TRUE;
+			for (i=1; i<nb_pids; i++) {
+				HEVCTilePidCtx *tile = gf_list_get(ctx->pids, i);
+				const GF_PropertyValue *tile_orig = gf_filter_pid_get_property(tile->pid, GF_PROP_PID_ORIG_SIZE);
+				if (!tile_orig || (tile_orig->type!=GF_PROP_VEC2I) || ((u32)tile_orig->value.vec2i.x != orig_w) || ((u32)tile_orig->value.vec2i.y != orig_h)) {
+					same_size = GF_FALSE;
+					break;
+				}
+			}
+			if (same_size) {
+				if (orig_w < ctx->out_width) {
+					u32 extra = (ctx->out_width - orig_w) / sub_width;
+					if (extra) {
+						ctx->target_crop_right = extra;
+						target_width = ctx->out_width - extra * sub_width;
+					}
+				}
+				if (orig_h < ctx->out_height) {
+					u32 extra = (ctx->out_height - orig_h) / sub_height;
+					if (extra) {
+						ctx->target_crop_bottom = extra;
+						target_height = ctx->out_height - extra * sub_height;
+					}
+				}
+			}
+		}
 	}
 
 	//recompute slice addresses
@@ -1019,6 +1069,8 @@ static GF_Err hevcmerge_rebuild_grid(GF_HEVCMergeCtx *ctx, GF_FilterPid *pid)
 				nb_has_pos ? pidctx->pos_y : pidctx->pos_row,
 				pidctx->width, pidctx->height, pidctx->slice_segment_address));
 	}
+	ctx->out_width = target_width;
+	ctx->out_height = target_height;
 
 	//check if we can use a multi-row grid
 	ctx->enable_multi_rows = GF_FALSE;
@@ -1393,6 +1445,7 @@ static GF_Err hevcmerge_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool
 		ctx->opid = gf_filter_pid_new(filter);
 		gf_filter_pid_copy_properties(ctx->opid, pid);
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_CODECID, &PROP_UINT(GF_CODECID_HEVC));
+		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_HIDDEN, NULL);
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_TRANS_X, NULL);
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_TRANS_Y, NULL);
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_ISOM_TRACK_MATRIX, NULL);
