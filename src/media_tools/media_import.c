@@ -1021,7 +1021,7 @@ GF_Err gf_media_import_chapters_file(GF_MediaImporter *import)
 			sscanf(sL, "AddChapter(%u,%1023s)", &nb_fr, szTitle);
 			ts = gf_timestamp_rescale(nb_fr, import->video_fps.num, 1000 * import->video_fps.den);
 			sL = strchr(sL, ',');
-			gf_strcpy(szTitle, sL+1);
+			if (sL) gf_strcpy(szTitle, sL+1);
 			sL = strrchr(szTitle, ')');
 			if (sL) sL[0] = 0;
 		} else if (!strnicmp(sL, "AddChapterBySecond(", 19)) {
@@ -1030,7 +1030,7 @@ GF_Err gf_media_import_chapters_file(GF_MediaImporter *import)
 			ts = nb_s;
 			ts *= 1000;
 			sL = strchr(sL, ',');
-			gf_strcpy(szTitle, sL+1);
+			if (sL) gf_strcpy(szTitle, sL+1);
 			sL = strrchr(szTitle, ')');
 			if (sL) sL[0] = 0;
 		} else if (!strnicmp(sL, "AddChapterByTime(", 17)) {
