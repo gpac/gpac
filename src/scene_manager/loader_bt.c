@@ -1762,9 +1762,9 @@ GF_Err gf_bt_parse_proto(GF_BTParser *parser, char *proto_code, GF_List *proto_l
 	GF_FieldInfo info;
 	u32 fType, eType, QPType=0, pID;
 	Bool externProto;
-	GF_Proto *proto, *prevproto;
+	GF_Proto *proto, *prevproto=NULL;
 	GF_ProtoFieldInterface *pfield;
-	GF_SceneGraph *sg;
+	GF_SceneGraph *sg=NULL;
 	char *str, *name;
 	char szDefName[1024];
 	Bool isDEF;
@@ -1973,6 +1973,13 @@ next_field:
 
 err:
 	if (proto_list) gf_list_del_item(proto_list, proto);
+	/*if we swapped the parser into the proto subgraph, restore it before deleting the proto:
+	the subgraph is destroyed along with the proto, and a stale scene_graph pointer would
+	otherwise be used by subsequent parsing (proto lookup in gf_bt_sf_node)*/
+	if (sg) {
+		parser->load->scene_graph = sg;
+		parser->parsing_proto = prevproto;
+	}
 	gf_sg_proto_del(proto);
 	return parser->last_error;
 }
