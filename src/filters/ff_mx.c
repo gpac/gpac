@@ -852,7 +852,7 @@ static GF_Err ffmx_process(GF_Filter *filter)
 				u8 ilced = gf_filter_pck_get_interlaced(ipck);
 				if (ilced==2) st->stream->codecpar->field_order = AV_FIELD_BB;
 				else if (ilced==1) st->stream->codecpar->field_order = AV_FIELD_TT;
-				else st->stream->codecpar->field_order = AV_FIELD_PROGRESSIVE;
+				else st->stream->codecpar->field_order = AV_FIELD_UNKNOWN;
 			}
 			else if (st->stream->codecpar->codec_type==AVMEDIA_TYPE_AUDIO) {
 				st->stream->codecpar->seek_preroll = gf_filter_pck_get_roll_info(ipck);
