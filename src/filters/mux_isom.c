@@ -9246,6 +9246,11 @@ static GF_Err mp4_mux_done(GF_MP4MuxCtx *ctx, Bool is_final)
 	} else {
 		ctx->file = NULL;
 	}
+	//it may happen that we have an allocated unsent packet (init seg in frag mode) when no fragment was generated
+	if (ctx->dst_pck) {
+		gf_filter_pck_discard(ctx->dst_pck);
+		ctx->dst_pck = NULL;
+	}
 	return e;
 }
 
@@ -9259,6 +9264,10 @@ static void mp4_mux_finalize(GF_Filter *filter)
 			GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MP4Mux] Session aborted before writing to file, use fragmented storage mode to record session\n"));
 		}
 		gf_isom_delete(ctx->file);
+	}
+	if (ctx->dst_pck) {
+		gf_filter_pck_discard(ctx->dst_pck);
+		ctx->dst_pck = NULL;
 	}
 
 	while (gf_list_count(ctx->tracks)) {
