@@ -2584,6 +2584,11 @@ GF_Err WriteToFile(GF_ISOFile *movie, Bool for_fragments)
 	if (movie->openMode == GF_ISOM_OPEN_WRITE) {
 		if (movie->fileName && !strcmp(movie->fileName, "_gpac_isobmff_redirect")) {
 			GF_BitStream *bs, *moov_bs=NULL;
+			if (!for_fragments) {
+				//flush capture mode to make sure the output callback bitstream is installed even if no sample was added
+				e = FlushCaptureMode(movie);
+				if (e) return e;
+			}
 			u64 mdat_end = gf_bs_get_position(movie->editFileMap->bs);
 			u64 mdat_start = movie->mdat->bsOffset;
 			u64 mdat_size = mdat_end - mdat_start;

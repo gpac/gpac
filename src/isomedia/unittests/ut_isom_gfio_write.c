@@ -185,7 +185,173 @@ unittest(isom_gfio_write_round_trip)
 	gf_isom_close(mov);
 }
 
+/* Regression test for #4166: closing a "_gpac_isobmff_redirect" capture movie
+that has no samples produced zero output bytes because the output callback
+bitstream is only installed lazily by FlushCaptureMode() when the first sample
+or item is added. gf_isom_close() returned GF_OK without ever invoking the
+callback. */
+
+#define UT_REDIRECT_FILE "ut-isom-redirect.mp4"
+
+typedef struct {
+	FILE *file;
+	GF_ISOFile *movie;
+} RedirectFixture;
+
+static void free_redirect_fixture(void *ptr)
+{
+	RedirectFixture *fx = (RedirectFixture *) ptr;
+	if (!fx) return;
+	if (fx->movie) gf_isom_delete(fx->movie);
+	if (fx->file) fclose(fx->file);
+	gf_free(fx);
+}
+
+static GF_Err redirect_on_block_out(void *usr_data, u8 *block, u32 block_size, void *cbk_data, u32 magic)
+{
+	RedirectFixture *fx = (RedirectFixture *) usr_data;
+	if (!block_size) return GF_OK;
+	if (fwrite(block, 1, block_size, fx->file) != block_size) return GF_IO_ERR;
+	return GF_OK;
+}
+
+static GF_Err redirect_on_block_patch(void *usr_data, u8 *block, u32 block_size, u64 off, Bool insert)
+{
+	RedirectFixture *fx = (RedirectFixture *) usr_data;
+	long pos;
+	if (insert) return GF_OK;
+	pos = ftell(fx->file);
+	if (fseek(fx->file, (long) off, SEEK_SET)) return GF_IO_ERR;
+	if (fwrite(block, 1, block_size, fx->file) != block_size) return GF_IO_ERR;
+	if (fseek(fx->file, pos, SEEK_SET)) return GF_IO_ERR;
+	return GF_OK;
+}
+
+static RedirectFixture *make_redirect_fixture(void)
+{
+	RedirectFixture *fx;
+	GF_SAFEALLOC(fx, RedirectFixture);
+	assert_not_null(fx);
+	if (!fx) return NULL;
+	test_defer(free_redirect_fixture, fx);
+	fx->file = fopen(UT_REDIRECT_FILE, "w+b");
+	assert_not_null(fx->file);
+	if (!fx->file) return NULL;
+	fx->movie = gf_isom_open("_gpac_isobmff_redirect", GF_ISOM_OPEN_WRITE, NULL);
+	assert_not_null(fx->movie);
+	if (!fx->movie) return NULL;
+	assert_equal(gf_isom_set_write_callback(fx->movie, redirect_on_block_out, redirect_on_block_patch, NULL, fx, 65536), GF_OK, "%d");
+	return fx;
+}
+
+/* A capture movie with a track but no samples must still deliver its boxes
+through the output callback when closed. */
+unittest(isom_gfio_redirect_empty_writes)
+{
+	RedirectFixture *fx = make_redirect_fixture();
+	GF_Err e;
+	GF_ISOFile *mov;
+	u32 track;
+	if (!fx) return;
+
+	track = gf_isom_new_track(fx->movie, 1, GF_ISOM_MEDIA_META, 1000);
+	assert_true(track != 0);
+	if (!track) return;
+
+	e = gf_isom_close(fx->movie);
+	assert_equal(e, GF_OK, "%d");
+	if (e) return;
+	fx->movie = NULL;
+
+	fflush(fx->file);
+	assert_true(ftell(fx->file) > 0);
+
+	/* round trip: the captured file must be a readable MP4 with the track */
+	mov = gf_isom_open(UT_REDIRECT_FILE, GF_ISOM_OPEN_READ, NULL);
+	assert_not_null(mov);
+	if (!mov) return;
+	assert_equal(gf_isom_get_track_count(mov), 1, "%u");
+	gf_isom_close(mov);
+}
+
+/* The same movie with a sample keeps the pre-existing capture behavior. */
+unittest(isom_gfio_redirect_sample_round_trip)
+{
+	RedirectFixture *fx = make_redirect_fixture();
+	u8 data[UT_SAMPLE_SIZE];
+	GF_Err e;
+	GF_ISOFile *mov;
+	u32 track, desc = 0;
+	GF_ISOSample samp = {0};
+	long written;
+	if (!fx) return;
+
+	track = gf_isom_new_track(fx->movie, 1, GF_ISOM_MEDIA_META, 1000);
+	assert_true(track != 0);
+	if (!track) return;
+	e = gf_isom_new_xml_metadata_description(fx->movie, track, "urn:test", NULL, NULL, &desc);
+	assert_equal(e, GF_OK, "%d");
+	if (e) return;
+
+	memset(data, 42, sizeof(data));
+	samp.data = data;
+	samp.dataLength = sizeof(data);
+	samp.DTS = 0;
+	samp.IsRAP = 1;
+	e = gf_isom_add_sample(fx->movie, track, desc, &samp);
+	assert_equal(e, GF_OK, "%d");
+	if (e) return;
+
+	e = gf_isom_close(fx->movie);
+	assert_equal(e, GF_OK, "%d");
+	if (e) return;
+	fx->movie = NULL;
+
+	fflush(fx->file);
+	written = ftell(fx->file);
+	assert_greater(written, (long) sizeof(data), "%ld");
+
+	mov = gf_isom_open(UT_REDIRECT_FILE, GF_ISOM_OPEN_READ, NULL);
+	assert_not_null(mov);
+	if (!mov) return;
+	assert_equal(gf_isom_get_track_count(mov), 1, "%u");
+	assert_equal(gf_isom_get_sample_count(mov, track), 1, "%u");
+	{
+		GF_ISOSample *rsamp = gf_isom_get_sample(mov, track, 1, NULL);
+		assert_not_null(rsamp);
+		if (!rsamp) {
+			gf_isom_close(mov);
+			return;
+		}
+		assert_equal(rsamp->dataLength, (u32) sizeof(data), "%u");
+		assert_equal_mem(rsamp->data, data, sizeof(data));
+		gf_isom_sample_del(&rsamp);
+	}
+	gf_isom_close(mov);
+}
+
+/* Closing a capture movie without an output callback cannot deliver data and
+must fail instead of silently returning GF_OK. */
+unittest(isom_gfio_redirect_no_callback_fails)
+{
+	GF_ISOFile *mov = gf_isom_open("_gpac_isobmff_redirect", GF_ISOM_OPEN_WRITE, NULL);
+	GF_Err e;
+	u32 track;
+	if (!mov) return;
+	track = gf_isom_new_track(mov, 1, GF_ISOM_MEDIA_META, 1000);
+	assert_true(track != 0);
+	if (!track) {
+		gf_isom_close(mov);
+		return;
+	}
+	e = gf_isom_close(mov);
+	assert_true(e != GF_OK);
+}
+
 #else
 unittest_disabled(isom_gfio_write_opens_writable, "ISO media write disabled")
 unittest_disabled(isom_gfio_write_round_trip, "ISO media write disabled")
+unittest_disabled(isom_gfio_redirect_empty_writes, "ISO media write disabled")
+unittest_disabled(isom_gfio_redirect_sample_round_trip, "ISO media write disabled")
+unittest_disabled(isom_gfio_redirect_no_callback_fails, "ISO media write disabled")
 #endif
