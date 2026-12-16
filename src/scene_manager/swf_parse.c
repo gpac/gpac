@@ -2693,8 +2693,10 @@ GF_Err gf_swf_read_header(SWFReader *read)
 	}
 
 	swf_get_rec(read, &rc);
-	read->width = rc.w;
-	read->height = rc.h;
+	/*clamp negative or out-of-range dimensions: they are meaningless for scene size
+	and pixel metrics are stored as u16 in the BIFS config, so larger values cannot be represented*/
+	read->width = (rc.w > 0) ? (rc.w > 65535 ? 65535 : rc.w) : 0;
+	read->height = (rc.h > 0) ? (rc.h > 65535 ? 65535 : rc.h) : 0;
 
 	swf_align(read);
 	read->frame_rate = swf_get_16(read)>>8;
