@@ -113,6 +113,7 @@ typedef struct
 GF_Err gf_bt_parse_bifs_command(GF_BTParser *parser, char *name, GF_List *cmdList);
 GF_Route *gf_bt_parse_route(GF_BTParser *parser, Bool skip_def, Bool is_insert, GF_Command *com);
 void gf_bt_resolve_routes(GF_BTParser *parser, Bool clean);
+static void bt_unregister_node(GF_BTParser *parser, GF_Node *node, GF_Node *parent);
 
 GF_Node *gf_bt_peek_node(GF_BTParser *parser, char *defID);
 
@@ -1142,7 +1143,7 @@ Bool gf_bt_check_ndt(GF_BTParser *parser, GF_FieldInfo *info, GF_Node *node, GF_
 	if (gf_node_in_table(node, info->NDTtype)) return 1;
 	/*not found*/
 	gf_bt_report(parser, GF_BAD_PARAM, "node %s not valid in field %s\n", gf_node_get_class_name(node), info->name);
-	gf_node_unregister(node, parent);
+	bt_unregister_node(parser, node, parent);
 	return 0;
 }
 
@@ -1286,6 +1287,64 @@ u32 gf_bt_get_node_tag(GF_BTParser *parser, char *node_name)
 		}
 	}
 	return tag;
+}
+
+/*remove commands owned by a node subtree from the parser's list of unresolved
+route commands, mirroring the destruction cascade of gf_node_unregister: a
+node is only destroyed when its last instance is unregistered, so only then
+are its command buffers freed - and only then may its commands be dropped
+from the bookkeeping (unresolved_routes as well as inserted_routes, both of
+which dereference commands when resolving routes). Nodes still referenced
+from outside the dying subtree (USE sharing) survive and keep their resolution
+entries. Without this, route
+resolution at end of parsing (gf_bt_resolve_routes) dereferences freed
+commands.*/
+static void bt_clean_unresolved_routes(GF_BTParser *parser, GF_Node *node, u32 depth)
+{
+	u32 i, nb_fields;
+	GF_FieldInfo field;
+	if (!node || (depth>100)) return;
+
+	nb_fields = gf_node_get_field_count(node);
+	for (i=0; i<nb_fields; i++) {
+		if (gf_node_get_field(node, i, &field) != GF_OK) continue;
+		if (!field.far_ptr) continue;
+		if (field.fieldType == GF_SG_VRML_SFCOMMANDBUFFER) {
+			SFCommandBuffer *cb = (SFCommandBuffer *) field.far_ptr;
+			/*mirror the destruction condition of gf_node_unregister: the node is
+				only destroyed when unregistering its last instance (with 0 instances
+				unregister returns early and the node - and its commands - survive)*/
+			if ((gf_node_get_num_instances(node)==1) && cb->commandList) {
+				GF_Command *com;
+				u32 j = 0;
+				while ((com = (GF_Command *) gf_list_enum(cb->commandList, &j))) {
+					gf_list_del_item(parser->unresolved_routes, com);
+					gf_list_del_item(parser->inserted_routes, com);
+				}
+			}
+		}
+		else if (field.fieldType == GF_SG_VRML_SFNODE) {
+			bt_clean_unresolved_routes(parser, *(GF_Node **) field.far_ptr, depth+1);
+		}
+		else if (field.fieldType == GF_SG_VRML_MFNODE) {
+			GF_ChildNodeItem *child = *(GF_ChildNodeItem **) field.far_ptr;
+			while (child) {
+				if (child->node != node)
+					bt_clean_unresolved_routes(parser, child->node, depth+1);
+				child = child->next;
+			}
+		}
+	}
+}
+
+/*gf_node_unregister variant for the parser: the destruction cascade frees
+command buffer content owned by the dying subtree, so drop those commands
+from the route resolution bookkeeping first - resolution happens after
+parsing and must not dereference them.*/
+static void bt_unregister_node(GF_BTParser *parser, GF_Node *node, GF_Node *parent)
+{
+	bt_clean_unresolved_routes(parser, node, 0);
+	gf_node_unregister(node, parent);
 }
 
 GF_Node *gf_bt_sf_node(GF_BTParser *parser, char *node_name, GF_Node *parent, char *szDEFName)
@@ -1532,7 +1591,7 @@ GF_Node *gf_bt_sf_node(GF_BTParser *parser, char *node_name, GF_Node *parent, ch
 			case GF_SG_VRML_SFNODE:
 				/*if redefining node reset it - this happens with CreateVrmlFromString*/
 				if (* ((GF_Node **)info.far_ptr) ) {
-					gf_node_unregister(* ((GF_Node **)info.far_ptr), node);
+					bt_unregister_node(parser, * ((GF_Node **)info.far_ptr), node);
 					* ((GF_Node **)info.far_ptr) = NULL;
 				}
 
@@ -1555,6 +1614,13 @@ GF_Node *gf_bt_sf_node(GF_BTParser *parser, char *node_name, GF_Node *parent, ch
 
 				/*if redefining node reset it - this happens with CreateVrmlFromString*/
 				if (undef_node==node) {
+					{
+						GF_ChildNodeItem *child = *(GF_ChildNodeItem **)info.far_ptr;
+						while (child) {
+							bt_clean_unresolved_routes(parser, child->node, 0);
+							child = child->next;
+						}
+					}
 					gf_node_unregister_children(node, *(GF_ChildNodeItem **)info.far_ptr);
 					*(GF_ChildNodeItem **)info.far_ptr = NULL;
 				}
@@ -1594,7 +1660,7 @@ GF_Node *gf_bt_sf_node(GF_BTParser *parser, char *node_name, GF_Node *parent, ch
 	/*remove temp node*/
 	if (replace_prev) {
 		gf_node_replace(undef_node, node, 0);
-		gf_node_unregister(undef_node, NULL);
+		bt_unregister_node(parser, undef_node, NULL);
 		gf_list_del_item(parser->undef_nodes, undef_node);
 	}
 
@@ -1615,7 +1681,7 @@ GF_Node *gf_bt_sf_node(GF_BTParser *parser, char *node_name, GF_Node *parent, ch
 
 err:
 	gf_list_del_item(parser->def_nodes, node);
-	gf_node_unregister(node, parent);
+	bt_unregister_node(parser, node, parent);
 	if (name) gf_free(name);
 	return NULL;
 }
@@ -2637,7 +2703,7 @@ GF_Err gf_bt_parse_bifs_command(GF_BTParser *parser, char *name, GF_List *cmdLis
 		newnode = gf_bt_sf_node(parser, NULL, NULL, NULL);
 		if (newnode && (newnode->sgprivate->tag != TAG_MPEG4_QuantizationParameter)) {
 			gf_bt_report(parser, GF_BAD_PARAM, "Only QuantizationParameter node allowed in GLOBALQP");
-			gf_node_unregister(newnode, NULL);
+			bt_unregister_node(parser, newnode, NULL);
 			return parser->last_error;
 		}
 		com = gf_sg_command_new(parser->load->scene_graph, GF_SG_GLOBAL_QUANTIZER);
@@ -3524,7 +3590,7 @@ GF_Err gf_bt_loader_run_intern(GF_BTParser *parser, GF_Command *init_com, Bool i
 				gf_list_add(parser->top_nodes, node);
 			} else if (!vrml_root_node) {
 				if (init_com) {
-					gf_node_unregister(init_com->node, NULL);
+					bt_unregister_node(parser, init_com->node, NULL);
 					gf_list_del_item(parser->def_nodes, init_com->node);
 					init_com->node = node;
 				}
@@ -3537,7 +3603,7 @@ GF_Err gf_bt_loader_run_intern(GF_BTParser *parser, GF_Command *init_com, Bool i
 					com->node = node;
 				}
 				else {
-					gf_node_unregister(node, vrml_root_node);
+					bt_unregister_node(parser, node, vrml_root_node);
 				}
 			} else {
 				gf_node_insert_child(vrml_root_node, node, -1);
