@@ -2424,15 +2424,13 @@ GF_Err gf_av1_parse_obu_header(GF_BitStream *bs, ObuType *obu_type, Bool *obu_ex
 	if (gf_bs_bits_available(bs) < 8)
 		return GF_BUFFER_TOO_SMALL;
 
+	//read the complete header byte before validating it, so that the bitstream stays byte-aligned on error
 	Bool forbidden = gf_bs_read_int(bs, 1);
-	if (forbidden) {
-		return GF_NON_COMPLIANT_BITSTREAM;
-	}
-
 	*obu_type = gf_bs_read_int(bs, 4);
 	*obu_extension_flag = gf_bs_read_int(bs, 1);
 	*obu_has_size_field = gf_bs_read_int(bs, 1);
-	if (gf_bs_read_int(bs, 1) /*obu_reserved_1bit*/) {
+	Bool reserved = gf_bs_read_int(bs, 1); /*obu_reserved_1bit*/
+	if (forbidden || reserved) {
 		return GF_NON_COMPLIANT_BITSTREAM;
 	}
 	if (*obu_extension_flag) {
