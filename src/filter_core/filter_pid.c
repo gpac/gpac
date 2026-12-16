@@ -751,7 +751,14 @@ static void gf_filter_pid_inst_swap(GF_Filter *filter, GF_FilterPidInst *dst)
 		} else {
 			GF_Filter *src_filter = src->filter;
 			gf_assert(!src->filter->sticky);
-			gf_assert(src->filter->num_input_pids==1);
+			//swapping out a pid instance tears down the source filter, which is only valid for single-input filters;
+			//for multi-input filters (e.g. a muxer with several tracks) keep the current connection instead
+			if (src_filter->num_input_pids != 1) {
+				GF_LOG(GF_LOG_WARNING, GF_LOG_FILTER, ("Filter %s: cannot swap PID instance of %s, source filter %s has %d input pids, keeping current connection\n", filter->name, src->pid->name, src_filter->name, src_filter->num_input_pids));
+				filter->swap_pidinst_dst = NULL;
+				filter->swap_pidinst_src = NULL;
+				return;
+			}
 
 			gf_mx_p(src_filter->tasks_mx);
 			gf_list_del_item(src_filter->input_pids, src);
