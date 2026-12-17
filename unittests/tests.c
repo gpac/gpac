@@ -10,6 +10,16 @@ int checks_passed = 0;
 int checks_failed = 0;
 Bool verbose_ut = GF_FALSE;
 
+/* Drop GPAC logs during tests; keep the memory tracker report (leak dump) and
+   honor --verbose. */
+static void ut_log_callback(void *cbck, GF_LOG_Level log_level, GF_LOG_Tool log_tool, const char *fmt, va_list vlist)
+{
+	(void) cbck;
+	(void) log_level;
+	if (verbose_ut || (log_tool == GF_LOG_MEMORY))
+		vfprintf(stderr, fmt, vlist);
+}
+
 static struct TestCase {
 	const char *name;
 	void (*test_function)(void);
@@ -138,6 +148,7 @@ int run_tests(int argc, char *argv[])
 		fprintf(stderr, "Cannot initialize GPAC: %s\n", gf_error_to_string(e));
 		return EXIT_FAILURE;
 	}
+	gf_log_set_callback(NULL, ut_log_callback);
 	checks_passed = checks_failed = 0;
 	for (i = 0; i < (int) test_count; i++) {
 		int previous_failures = checks_failed;

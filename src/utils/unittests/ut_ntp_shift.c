@@ -5,7 +5,7 @@
 #include "../os_divers.c"
 
 //commented out as too long for unit tests
-#if !defined(GPAC_DISABLE_NETWORK) && 0
+#if !defined(GPAC_DISABLE_NETWORK)
 
 //Samples the UTC clock for slightly more than one second and compares it with
 //the raw clock plus the shift. Also counts the samples where the sub-second
@@ -17,10 +17,11 @@ static void check_utc_shift(s64 shift_us, const char *label)
 	s32 shift_us_rem = (s32) (shift_us % 1000000);
 
 	gf_net_set_ntp_shift(shift_us);
-	start = gf_wall_clock_raw_us();
+	//sample the (possibly scaled) wall clock, the same one the UTC/NTP clocks use
+	start = gf_wall_clock_us();
 
-	while ((gf_wall_clock_raw_us() - start) < 1100000) {
-		u64 now = gf_wall_clock_raw_us();
+	while ((gf_wall_clock_us() - start) < 1100000) {
+		u64 now = gf_wall_clock_us();
 		u32 sec = 0, msec = 0;
 		s64 got, expected, err;
 
@@ -86,6 +87,13 @@ static void check_ntp_matches_utc(const char *label)
 
 unittest(ntp_shift_subsecond_carry)
 {
+	//run the wall clock at 100x (GF_CLOCK_SPEED_MAX) so each 1.1s sampling
+	//window takes ~11ms real time; the +-5ms tolerance is in scaled units and
+	//the real drift between the two clock reads stays orders of magnitude below it
+	GF_Fraction speed = {100, 1};
+	gf_sys_set_clock_speed(&speed);
+	gf_sys_scale_wall_clock(GF_TRUE);
+
 	//+/- half a second: the sub-second part wraps over half of every second
 	check_utc_shift(500000, "+1/2");
 	check_ntp_matches_utc("+1/2");
@@ -101,8 +109,11 @@ unittest(ntp_shift_subsecond_carry)
 	check_utc_shift(0, "0");
 	check_ntp_matches_utc("0");
 
-	//leave the clocks unshifted for the other tests
+	//leave the clocks unshifted and at nominal speed for the other tests
 	gf_net_set_ntp_shift(0);
+	gf_sys_scale_wall_clock(GF_FALSE);
+	speed.num = 1; speed.den = 1;
+	gf_sys_set_clock_speed(&speed);
 }
 
 #else
