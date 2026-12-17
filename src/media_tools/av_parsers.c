@@ -5621,9 +5621,9 @@ s32 gf_bs_read_se_log_idx2(GF_BitStream *bs, const char *fname, s32 idx1, s32 id
 
 void gf_bs_write_ue(GF_BitStream *bs, u32 num) {
 	s32 length = 1;
-	s32 temp = ++num;
+	u32 temp = ++num;
 
-	while (temp != 1) {
+	while (temp > 1) {
 		temp >>= 1;
 		length += 2;
 	}
@@ -5634,9 +5634,9 @@ void gf_bs_write_ue(GF_BitStream *bs, u32 num) {
 
 static u32 gf_get_ue_nb_bits(u32 num) {
 	s32 length = 1;
-	s32 temp = ++num;
+	u32 temp = ++num;
 
-	while (temp != 1) {
+	while (temp > 1) {
 		temp >>= 1;
 		length += 2;
 	}

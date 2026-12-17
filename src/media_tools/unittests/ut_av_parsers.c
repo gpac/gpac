@@ -32,6 +32,31 @@ unittest(avc_pps_weighted_bipred_idc)
 	gf_free(avc);
 }
 
+unittest(bs_write_ue_large_values)
+{
+	//gf_bs_read_ue accepts up to 31 leading zero bits, i.e. values up to 2^32-2,
+	//writing values >= 0x7FFFFFFF back used to loop forever
+	const u32 values[] = { 0, 1, 0x7FFFFFFE, 0x7FFFFFFF, 0xFFFFFFFE };
+	u8 *data;
+	u32 i, size, val;
+	GF_BitStream *bs = gf_bs_new(NULL, 0, GF_BITSTREAM_WRITE);
+
+	for (i=0; i<GF_ARRAY_LENGTH(values); i++)
+		gf_bs_write_ue(bs, values[i]);
+	gf_bs_get_content(bs, &data, &size);
+	gf_bs_del(bs);
+	//1 + 3 + 61 + 63 + 63 bits
+	assert_equal(size, 24, "%u");
+
+	bs = gf_bs_new(data, size, GF_BITSTREAM_READ);
+	for (i=0; i<GF_ARRAY_LENGTH(values); i++) {
+		val = gf_bs_read_ue(bs);
+		assert_equal(val, values[i], "%u");
+	}
+	gf_bs_del(bs);
+	gf_free(data);
+}
+
 #ifndef GPAC_DISABLE_AV_PARSERS
 static void av1_annexb_test_leb128(GF_BitStream *bs, u32 value)
 {
@@ -467,6 +492,7 @@ unittest(ac4_truncated_substream_group)
 
 #else
 unittest_disabled(avc_pps_weighted_bipred_idc, "AV parsers disabled")
+unittest_disabled(bs_write_ue_large_values, "AV parsers disabled")
 unittest_disabled(av1_annexb_partial_temporal_unit, "AV parsers disabled")
 unittest_disabled(avc_pps_truncated_slice_groups, "AV parsers disabled")
 unittest_disabled(hevc_sps_truncated_long_term_ref_pics, "AV parsers disabled")
