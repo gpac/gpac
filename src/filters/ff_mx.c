@@ -53,6 +53,7 @@ typedef struct
 	Bool in_seg_flush;
 	u32 cts_shift;
 	s64 ts_shift;
+	u64 init_cts_dts;
 	Bool ready;
 	Bool suspended;
 	u32 reconfig_stream;
@@ -159,12 +160,17 @@ static GF_Err ffmx_init_mux(GF_Filter *filter, GF_FFMuxCtx *ctx)
 		} else {
 			st->ts_rescale = GF_TRUE;
 		}
-		if (!ctx->keepts) {
-			GF_FilterPacket *pck = gf_filter_pid_get_packet(ipid);
-			u64 ts = gf_filter_pck_get_dts(pck);
-			if (ts == GF_FILTER_NO_TS) ts = gf_filter_pck_get_cts(pck);
-			if (ts == GF_FILTER_NO_TS) continue;
+		GF_FilterPacket *pck = gf_filter_pid_get_packet(ipid);
+		u64 dts = pck ? gf_filter_pck_get_dts(pck) : GF_FILTER_NO_TS;
+		u64 cts = pck ? gf_filter_pck_get_cts(pck) : GF_FILTER_NO_TS;
 
+		//remove B-frame priming, libavformat expects negative or 0 dts for cts=0
+		if ((dts != GF_FILTER_NO_TS) && (cts != GF_FILTER_NO_TS) && (cts > dts)) {
+			st->init_cts_dts = cts - dts;
+		}
+		if (!ctx->keepts) {
+			u64 ts = (dts != GF_FILTER_NO_TS) ? dts : cts;
+			if (ts == GF_FILTER_NO_TS) continue;
 			if (!min_ts || (min_ts * st->in_scale.den > ts * min_timescale)) {
 				min_ts = ts;
 				min_timescale = st->in_scale.den;
@@ -192,10 +198,15 @@ static GF_Err ffmx_init_mux(GF_Filter *filter, GF_FFMuxCtx *ctx)
 		//get pid delay
 		const GF_PropertyValue *p = gf_filter_pid_get_property(ipid, GF_PROP_PID_DELAY);
 		s64 delay = p ? p->value.longsint : 0;
-		//add min skip, delay is now >=0
-		delay += gf_timestamp_rescale(min_delay_skip, min_delay_ts, st->in_scale.den);
-		//may happen due to rounding
-		if (delay<0) delay=0;
+		if (st->init_cts_dts) {
+			//consume the B-frame priming offset so the stream starts at 0 (same as -PID_DELAY)
+			delay = -(s64) st->init_cts_dts;
+		} else {
+			//add min skip, delay is now >=0
+			delay += gf_timestamp_rescale(min_delay_skip, min_delay_ts, st->in_scale.den);
+			//may happen due to rounding
+			if (delay<0) delay=0;
+		}
 		st->ts_shift = delay;
 
 		if (!ctx->keepts) {
