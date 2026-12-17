@@ -1,7 +1,7 @@
 #
 # Main gpac Makefile
 #
-include config.mak
+-include config.mak
 
 ifndef SRC_PATH
 override SRC_PATH = .
@@ -18,8 +18,12 @@ endif
 
 
 config.mak:
+ifneq ($(filter lcov lcov_only lcov_clean,$(MAKECMDGOALS)),)
+	@echo "config.mak not present; not needed for '$(MAKECMDGOALS)', skipping configure"
+else
 	@echo "running default configure"
 	@./configure
+endif
 
 
 GITREV_PATH:=$(SRC_PATH)/include/gpac/revision.h
@@ -106,8 +110,8 @@ lcov_clean:
 lcov_only:
 	@echo "Generating lcov info in coverage.info"
 	@rm -f ./gpac-conf-* > /dev/null
-	@lcov -q -capture --directory . --output-file all.info
-	@lcov --remove all.info '*/usr/*' '*/opt/*' '*/include/*' '*/validator/*' '*/quickjs/*' '*/jsmods/WebGLRenderingContextBase*' '*/utils/gzio*'  --output coverage.info
+	@lcov -q -capture --directory . --ignore-errors path,empty,inconsistent --output-file all.info
+	@lcov --remove all.info --ignore-errors unused '*/usr/*' '*/opt/*' '*/include/*' '*/validator/*' '*/quickjs/*' '*/jsmods/WebGLRenderingContextBase*' '*/utils/gzio*'  --output coverage.info
 	@rm all.info
 	@echo "Purging lcov info"
 	@cd src ; for dir in * ; do cd .. ; sed -i -- "s/$$dir\/$$dir\//$$dir\//g" coverage.info; cd src; done ; cd ..
