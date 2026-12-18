@@ -160,7 +160,7 @@ typedef struct
 	GF_Fraction64 prev_cts_offset, prev_dts_offset;
 
 	u32 nb_repeat;
-	Double start, stop;
+	GF_Fraction64 start, stop;
 	Bool do_cat, do_del, src_error;
 	u64 start_range, end_range;
 	GF_List *file_list;
@@ -202,7 +202,7 @@ typedef struct
 
 	GF_Fraction64 init_splice_start, init_splice_end;
 	u32 init_flags_splice_start, init_flags_splice_end;
-	Double init_start, init_stop;
+	GF_Fraction64 init_start, init_stop;
 	Bool force_splice_resume;
 
 	u32 sigfrag_mode;
@@ -289,7 +289,7 @@ static void filelist_start_ipid(GF_FileListCtx *ctx, FileListPid *iopid, u32 pre
 	if (is_reassign && !ctx->do_cat) {
 		GF_FilterEvent evt;
 		//if we reattached the input, we must send a play request
-		gf_filter_pid_init_play_event(iopid->ipid, &evt, ctx->start, 1.0, "FileList");
+		gf_filter_pid_init_play_event(iopid->ipid, &evt, (ctx->start.den ? (Double) ctx->start.num / ctx->start.den : 0), 1.0, "FileList");
 		gf_filter_pid_send_event(iopid->ipid, &evt);
 		iopid->skip_dts_init = GF_FALSE;
 		if (iopid->play_state==FLIST_STATE_STOP) {
@@ -669,7 +669,7 @@ static Bool filelist_process_event(GF_Filter *filter, const GF_FilterEvent *evt)
 
 		fevt.base.on_pid = iopid->ipid;
 		if (evt->base.type==GF_FEVT_PLAY) {
-			gf_filter_pid_init_play_event(iopid->ipid, &fevt, ctx->start, 1.0, "FileList");
+			gf_filter_pid_init_play_event(iopid->ipid, &fevt, (ctx->start.den ? (Double) ctx->start.num / ctx->start.den : 0), 1.0, "FileList");
 			iopid->play_state = FLIST_STATE_PLAY;
 			iopid->is_eos = GF_FALSE;
 		} else if (evt->base.type==GF_FEVT_STOP) {
@@ -780,6 +780,76 @@ static void filelist_check_implicit_cat(GF_FileListCtx *ctx, char *szURL)
 		gf_free(res_url);
 }
 
+static void filelist_parse_range(const char *value, GF_Fraction64 *frac)
+{
+	Bool negative = (value[0] == '-') && !strchr(value, '/');
+	char decimal[128];
+	if (negative) value++;
+	//normalize it to a decimal first to process float and fractional the same
+	if (!strchr(value, '/') && (strchr(value, 'e') || strchr(value, 'E'))) {
+		int len = snprintf(decimal, sizeof(decimal), "%.15f", atof(value));
+		if ((len <= 0) || (len >= sizeof(decimal)))
+			goto invalid;
+
+		while ((len > 0) && (decimal[len-1] == '0'))
+			decimal[--len] = 0;
+
+		if ((len > 0) && (decimal[len-1] == '.'))
+			decimal[--len] = 0;
+
+		value = decimal;
+	}
+	if (!gf_parse_lfrac(value, frac) || !frac->den) {
+invalid:
+		GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[FileList] Invalid range value %s, ignoring\n", value));
+		frac->num = 0;
+		frac->den = 1;
+		return;
+	}
+	if (negative) frac->num = -frac->num;
+}
+
+/* Compare non-negative fractions without cross multiplication overflow. */
+static Bool filelist_frac_ge(u64 a, u64 b, u64 c, u64 d)
+{
+	Bool reverse = GF_FALSE;
+	while (1) {
+		u64 q1 = a / b, q2 = c / d;
+		u64 r1 = a % b, r2 = c % d;
+		if (q1 != q2) return reverse ? (q1 < q2) : (q1 > q2);
+		if (!r1 || !r2) {
+			if (!r1 && !r2) return GF_TRUE;
+			return reverse ? !r1 : !r2;
+		}
+		a = b; b = r1; c = d; d = r2;
+		reverse = !reverse;
+	}
+}
+
+static Bool filelist_range_done(GF_FileListCtx *ctx, u64 elapsed, u32 timescale)
+{
+	GF_Fraction64 start = ctx->start, stop = ctx->stop;
+	if (start.den && stop.den && (start.num >= 0) && (stop.num >= 0) && timescale) {
+		u64 a = start.den, b = stop.den, gcd, x, y;
+		while (b) { u64 r = a % b; a = b; b = r; }
+		gcd = a;
+		x = stop.den / gcd;
+		y = start.den / gcd;
+		if (((u64) start.num <= GF_UINT64_MAX / x)
+			&& ((u64) stop.num <= GF_UINT64_MAX / y)
+			&& (start.den <= GF_UINT64_MAX / x)) {
+			u64 from = (u64) start.num * x, to = (u64) stop.num * y;
+			if (to <= from) return GF_FALSE;
+			return filelist_frac_ge(elapsed, timescale, to - from, start.den * x);
+		}
+	}
+	if (start.den && stop.den) {
+		Double from = (Double) start.num / start.den, to = (Double) stop.num / stop.den;
+		return (to > from) && ((to - from) * timescale <= elapsed);
+	}
+	return GF_FALSE;
+}
+
 static void filelist_parse_splice_time(char *aval, GF_Fraction64 *frac, u32 *flags)
 {
 	*flags = 0;
@@ -834,7 +904,7 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 	FILE *f;
 	u32 nb_repeat=0, lineno=0;
 	u64 start_range=0, end_range=0;
-	Double start=0, stop=0;
+	GF_Fraction64 start = {0, 1}, stop = {0, 1};
 	GF_Fraction64 splice_start, splice_end;
 	char chap_name[1024];
 	Bool do_cat=0;
@@ -968,7 +1038,8 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 
 			char *args = szURL+1;
 			nb_repeat=0;
-			start=stop=0;
+			start.num = stop.num = 0;
+			start.den = stop.den = 1;
 			do_cat = 0;
 			start_range=end_range=0;
 			if (ctx->pid_props) {
@@ -1012,10 +1083,10 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 						nb_repeat = atoi(aval);
 				} else if (!strcmp(args, "start")) {
 					if (aval)
-						start = atof(aval);
+						filelist_parse_range(aval, &start);
 				} else if (!strcmp(args, "stop")) {
 					if (aval)
-						stop = atof(aval);
+						filelist_parse_range(aval, &stop);
 				} else if (!strcmp(args, "cat")) {
 					do_cat = GF_TRUE;
 				} else if (!strcmp(args, "del")) {
@@ -1100,7 +1171,8 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 		) {
 			last_found = GF_TRUE;
 			nb_repeat=0;
-			start=stop=0;
+			start.num = stop.num = 0;
+			start.den = stop.den = 1;
 			do_cat=0;
 			start_range=end_range=0;
 			if (is_splice_update)
@@ -1119,7 +1191,8 @@ static Bool filelist_next_url(GF_Filter *filter, GF_FileListCtx *ctx, char szURL
 			break;
 		}
 		nb_repeat=0;
-		start=stop=0;
+		start.num = stop.num = 0;
+		start.den = stop.den = 1;
 		do_cat=0;
 		do_del=0;
 		start_range=end_range=0;
@@ -2516,16 +2589,14 @@ restart:
 			filelist_send_packet(ctx, iopid, pck, GF_FALSE);
 
 			//if we have an end range, compute max_dts (includes dur) - first_dts
-			if (ctx->stop > ctx->start) {
-				if ( (ctx->stop - ctx->start) * iopid->timescale <= (iopid->max_dts - iopid->first_dts_plus_one + 1)) {
-					GF_FilterEvent evt;
-					GF_FEVT_INIT(evt, GF_FEVT_STOP, iopid->ipid)
-					gf_filter_pid_send_event(iopid->ipid, &evt);
-					gf_filter_pid_set_discard(iopid->ipid, GF_TRUE);
-					iopid->is_eos = GF_TRUE;
-					nb_done++;
-					break;
-				}
+			if (filelist_range_done(ctx, iopid->max_dts - iopid->first_dts_plus_one + 1, iopid->timescale)) {
+				GF_FilterEvent evt;
+				GF_FEVT_INIT(evt, GF_FEVT_STOP, iopid->ipid)
+				gf_filter_pid_send_event(iopid->ipid, &evt);
+				gf_filter_pid_set_discard(iopid->ipid, GF_TRUE);
+				iopid->is_eos = GF_TRUE;
+				nb_done++;
+				break;
 			}
 		}
 	}
@@ -2720,7 +2791,8 @@ restart:
 		ctx->init_start = ctx->start;
 		ctx->init_stop = ctx->stop;
 		ctx->was_kept = GF_FALSE;
-		ctx->stop = ctx->start = 0;
+		ctx->start.num = ctx->stop.num = 0;
+		ctx->start.den = ctx->stop.den = 1;
 		nb_inactive = 0;
 		nb_done = count;
 
@@ -3244,8 +3316,8 @@ GF_FilterRegister FileListRegister = {
 		"## Playlist directives\n"
 		"A playlist directive line can contain zero or more directives, separated with space. The following directives are supported:\n"
 		"- repeat=N: repeats `N` times the content (hence played N+1), infinite loop if negative.\n"
-		"- start=T: tries to play the file from start time `T` seconds (double format only). This may not work with some files/formats not supporting seeking.\n"
-		"- stop=T: stops source playback after `T` seconds (double format only). This works on any source (implemented independently from seek support).\n"
+		"- start=T: tries to play the file from start time `T` seconds (decimal or fraction). This may not work with some files/formats not supporting seeking.\n"
+		"- stop=T: stops source playback after `T` seconds (decimal or fraction). This works on any source (implemented independently from seek support).\n"
 		"- cat: specifies that the following entry should be concatenated to the previous source rather than opening a new source. This can optionally specify a byte range if desired, otherwise the full file is concatenated.\n"
 		"Note: When sources are ISOBMFF files or segments on local storage or GF_FileIO objects, the concatenation will be automatically detected.\n"
 		"- srange=T: when cat is set, indicates the start `T` (64 bit decimal, default 0) of the byte range from the next entry to concatenate.\n"
