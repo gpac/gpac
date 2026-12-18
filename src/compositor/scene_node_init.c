@@ -331,12 +331,21 @@ static void gf_scene_on_node_destroyed(void *_is, GF_Node *node)
 {
 	u32 i;
 	GF_ObjectManager* odm;
+	GF_MediaObject *obj;
 	GF_Scene* scene = (GF_Scene*)_is;
 	if (!scene) return;
 
 	if (scene->root_od && scene->root_od->mo)
 		gf_mo_event_target_remove_by_node(scene->root_od->mo, node);
 
+	/*media objects are not always associated with an object manager (e.g. when stream
+	setup failed or is still pending), in which case they are only tracked in scene_objects.
+	Scan all media objects rather than only ODM-associated ones: the node's event target
+	is destroyed along with the node, and must not be left dangling in any evt_targets list*/
+	i = 0;
+	while ((obj = (GF_MediaObject*)gf_list_enum(scene->scene_objects, &i))) {
+		gf_mo_event_target_remove_by_node(obj, node);
+	}
 	i = 0;
 	while ((odm = (GF_ObjectManager*)gf_list_enum(scene->resources, &i))) {
 		if (odm->mo)
