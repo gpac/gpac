@@ -1014,34 +1014,62 @@ static void dashdmx_declare_group(GF_DASHDmxCtx *ctx, u32 group_idx)
 #endif
 }
 
-void process_base_url(char *manifest_payload, u32 manifest_payload_len, GF_DASHBaseURLControlMode keep_base_url, const char *relative_url)
+void process_base_url(u8 **manifest_payload_ptr, u32 *manifest_payload_len, GF_DASHBaseURLControlMode keep_base_url, const char *relative_url)
 {
+	char *manifest_payload = (char *) *manifest_payload_ptr;
 	if (keep_base_url == BURL_KEEP) {
 		// Do nothing, keep BaseURL as is
 		return;
 	} else if (keep_base_url == BURL_INJECT) {
+		u32 inject_len = (u32) strlen(relative_url);
+		if (inject_len) {
+			//Count the tags that will be rewritten before touching the buffer, and
+			//grow it to fit. The previous version wrote the injected text in place
+			//with no extra room (manifest_payload is allocated with exactly
+			//strlen+1 bytes, no slack), so every tag overflowed the heap allocation.
+			u32 nb_tags = 0;
+			char *scan = manifest_payload;
+			while (1) {
+				char *s = strstr(scan, "<BaseURL>");
+				if (!s) break;
+				char *e = strstr(s, "</BaseURL>");
+				if (!e) break;
+				nb_tags++;
+				scan = e + 10;
+			}
+			if (nb_tags) {
+				u64 old_len = strlen(manifest_payload);
+				u64 new_size = old_len + (u64) nb_tags * inject_len + 1;
+				char *new_buf = gf_realloc(manifest_payload, (size_t) new_size);
+				if (!new_buf) {
+					GF_LOG(GF_LOG_ERROR, GF_LOG_DASH, ("[DASHDmx] Failed to grow manifest buffer to inject BaseURL, skipping\n"));
+					return;
+				}
+				manifest_payload = new_buf;
+				*manifest_payload_ptr = (u8 *) manifest_payload;
+			}
+		}
 		char *man_pay_start = manifest_payload;
 		while (1) {
-			u32 end_len, offset;
 			char *base_url_start = strstr(man_pay_start, "<BaseURL>");
 			if (!base_url_start) break;
 			char *base_url_end = strstr(base_url_start, "</BaseURL>");
 			if (!base_url_end) break;
-			offset = 10;
-			while (base_url_end[offset] == '\n')
-				offset++;
-			end_len = (u32) strlen(base_url_end + offset);
-			u32 inject_len = (u32) strlen(relative_url);
-			memmove(base_url_start + 9 + inject_len, base_url_start + 9, end_len);
+			//Shift the existing value, the closing tag, the rest of the manifest
+			//and its NUL terminator forward, then write the injected text in the
+			//gap, before the existing value. The previous code moved only the bytes
+			//after the closing tag, so the closing tag and the existing value were
+			//lost and the string was left without its NUL.
+			memmove(base_url_start + 9 + inject_len, base_url_start + 9, strlen(base_url_start + 9) + 1);
 			memcpy(base_url_start + 9, relative_url, inject_len);
-			man_pay_start = base_url_start + 9 + inject_len + end_len;
+			man_pay_start = base_url_end + inject_len + 10;
 		}
+		*manifest_payload_len = (u32) strlen(manifest_payload);
 	} else {
 		// Default is to strip the BaseURL
 		char *man_pay_start = manifest_payload;
 		while (1) {
 			u32 end_len, offset;
-			manifest_payload_len = (u32) strlen(manifest_payload);
 			char *base_url_start = strstr(man_pay_start, "<BaseURL>");
 			if (!base_url_start) break;
 			char *base_url_end = strstr(base_url_start, "</BaseURL>");
@@ -1054,6 +1082,7 @@ void process_base_url(char *manifest_payload, u32 manifest_payload_len, GF_DASHB
 			base_url_start[end_len] = 0;
 			man_pay_start = base_url_start;
 		}
+		*manifest_payload_len = (u32) strlen(manifest_payload);
 	}
 }
 
@@ -1069,7 +1098,7 @@ void dashdmx_io_manifest_updated(GF_DASHFileIO *dashio, const char *manifest_nam
 
 
 		// Process <BaseURL> based on the keep_base_url option
-		process_base_url(manifest_payload,manifest_payload_len, ctx->keep_burl, ctx->relative_url);
+		process_base_url(&manifest_payload, &manifest_payload_len, ctx->keep_burl, ctx->relative_url);
 
 		if ((ctx->forward==DFWD_FILE) && ctx->output_mpd_pid) {
 			//for routeout
