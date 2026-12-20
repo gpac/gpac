@@ -93,6 +93,24 @@ static char *dl_timeline(const char *path)
 	return res;
 }
 
+static void dl_free(void *ptr)
+{
+	gf_free(ptr);
+}
+
+static void dl_remove_dir(void *unused)
+{
+	gf_dir_cleanup(UT_DL_DIR);
+	gf_rmdir(UT_DL_DIR);
+}
+
+/* freed when the test ends, also when an assertion aborts it */
+static char *dl_keep(char *str)
+{
+	if (str) test_defer(dl_free, str);
+	return str;
+}
+
 static void dl_session(Bool open_period)
 {
 	char dst[GF_MAX_PATH];
@@ -100,18 +118,19 @@ static void dl_session(Bool open_period)
 	GF_Err e;
 	const char *opts = open_period ? ":subdur=2" : "";
 
-	gf_dir_cleanup(UT_DL_DIR);
-	gf_rmdir(UT_DL_DIR);
+	dl_remove_dir(NULL);
 	e = gf_mkdir(UT_DL_DIR);
 	assert_equal(e, GF_OK, "%d");
+	/* removed when the test ends, also when an assertion aborts it */
+	test_defer(dl_remove_dir, NULL);
 	dl_write_wav(UT_DL_WAV);
 
 	/* the live session, run to the end of the input (or stopped after 2 s for the control) */
 	sprintf(dst, UT_DL_MPD ":dmode=dynamic:segdur=2:stl:profile=live:state=" UT_DL_STATE "%s", opts);
 	e = dl_run(UT_DL_WAV, dst);
 	assert_equal(e, GF_OK, "%d");
-	state_dur = dl_get_att(UT_DL_STATE, "mediaPresentationDuration=\"");
-	state_tl = dl_timeline(UT_DL_STATE);
+	state_dur = dl_keep(dl_get_att(UT_DL_STATE, "mediaPresentationDuration=\""));
+	state_tl = dl_keep(dl_timeline(UT_DL_STATE));
 	assert_not_null(state_tl);
 	if (!open_period) assert_not_null(state_dur);
 
@@ -120,25 +139,17 @@ static void dl_session(Bool open_period)
 	e = dl_run(UT_DL_WAV, dst);
 	assert_equal(e, GF_OK, "%d");
 
-	mpd_type = dl_get_att(UT_DL_MPD, "type=\"");
-	mpd_dur = dl_get_att(UT_DL_MPD, "mediaPresentationDuration=\"");
+	mpd_type = dl_keep(dl_get_att(UT_DL_MPD, "type=\""));
+	mpd_dur = dl_keep(dl_get_att(UT_DL_MPD, "mediaPresentationDuration=\""));
+	mpd_tl = dl_keep(dl_timeline(UT_DL_MPD));
 	assert_not_null(mpd_type);
-	if (mpd_type) assert_equal_str(mpd_type, "static");
+	assert_equal_str(mpd_type, "static");
 	assert_not_null(mpd_dur);
 	/* the saved duration is kept when the period was closed */
-	if (!open_period && state_dur && mpd_dur) assert_equal_str(mpd_dur, state_dur);
+	if (!open_period) assert_equal_str(mpd_dur, state_dur);
 	/* the saved timeline entries are kept, values included */
-	mpd_tl = dl_timeline(UT_DL_MPD);
 	assert_not_null(mpd_tl);
-	if (state_tl && mpd_tl) assert_equal_str(mpd_tl, state_tl);
-
-	if (state_dur) gf_free(state_dur);
-	if (state_tl) gf_free(state_tl);
-	if (mpd_tl) gf_free(mpd_tl);
-	if (mpd_type) gf_free(mpd_type);
-	if (mpd_dur) gf_free(mpd_dur);
-	gf_dir_cleanup(UT_DL_DIR);
-	gf_rmdir(UT_DL_DIR);
+	assert_equal_str(mpd_tl, state_tl);
 }
 
 unittest(dasher_dynlast_reload_closed_period)
