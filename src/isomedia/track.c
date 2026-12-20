@@ -859,10 +859,12 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 				//the composition offset and sample dependency tables take one entry per sample, and
 				//purging samples (progressive reading) removes from them by count: give each packed
 				//sample its entry, or the tables fall behind the sample count
+				//first_sample_flags only apply to the first sample of the run, the others use the default flags
 				for (k=0; k<ent->nb_pack; k++) {
+					u32 pflags = k ? def_flags : flags;
 					e = stbl_AppendCTSOffset(trak->Media->information->sampleTable, cts_offset);
 					if (e) return e;
-					e = stbl_AppendDependencyType(trak->Media->information->sampleTable, GF_ISOM_GET_FRAG_LEAD(flags), GF_ISOM_GET_FRAG_DEPENDS(flags), GF_ISOM_GET_FRAG_DEPENDED(flags), GF_ISOM_GET_FRAG_REDUNDANT(flags));
+					e = stbl_AppendDependencyType(trak->Media->information->sampleTable, GF_ISOM_GET_FRAG_LEAD(pflags), GF_ISOM_GET_FRAG_DEPENDS(pflags), GF_ISOM_GET_FRAG_DEPENDED(pflags), GF_ISOM_GET_FRAG_REDUNDANT(pflags));
 					if (e) return e;
 				}
 				j+= ent->nb_pack-1;
