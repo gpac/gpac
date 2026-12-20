@@ -10709,8 +10709,9 @@ static GF_Err dasher_process(GF_Filter *filter)
 			num_ready++;
 			if (gf_filter_pid_would_block(ds->ipid)) num_blocked++;
 		}
-		//wait unless a packet we hold blocks its source, which may then never deliver the missing ones
-		if (wait_pck && !blocking_ref) return GF_OK;
+		//wait unless a packet we hold blocks its source, which may then never deliver the missing ones,
+		//or the session is being closed (dynlast marks the streams done without using their packets)
+		if (wait_pck && !blocking_ref && (ctx->dmode != GF_MPD_TYPE_DYNAMIC_LAST)) return GF_OK;
 		if (count) {
 			if (num_ready < num_blocked) return GF_OK;
 		}
