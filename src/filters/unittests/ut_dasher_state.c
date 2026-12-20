@@ -73,26 +73,30 @@ static char *dl_get_att(const char *path, const char *att)
 	return res;
 }
 
-static u32 dl_count(const char *path, const char *pattern)
+/* all SegmentTimeline entries of the file (<S .../> elements, in order), or NULL */
+static char *dl_timeline(const char *path)
 {
 	u8 *data = NULL;
-	u32 size = 0, count = 0;
-	char *p;
-	if (gf_file_load_data(path, &data, &size) != GF_OK) return 0;
+	u32 size = 0;
+	char *res = NULL, *p, *end;
+	if (gf_file_load_data(path, &data, &size) != GF_OK) return NULL;
 	p = (char *) data;
-	while ((p = strstr(p, pattern))) {
-		count++;
-		p += strlen(pattern);
+	while ((p = strstr(p, "<S "))) {
+		end = strstr(p, "/>");
+		if (!end) break;
+		end[2] = 0;
+		gf_dynstrcat(&res, p, NULL);
+		p = end + 3;
+		if (p > (char *) data + size) break;
 	}
 	gf_free(data);
-	return count;
+	return res;
 }
 
 static void dl_session(Bool open_period)
 {
 	char dst[GF_MAX_PATH];
-	char *state_dur, *mpd_type, *mpd_dur;
-	u32 nb_entries;
+	char *state_dur, *state_tl, *mpd_type, *mpd_dur, *mpd_tl;
 	GF_Err e;
 	const char *opts = open_period ? ":subdur=2" : "";
 
@@ -107,8 +111,8 @@ static void dl_session(Bool open_period)
 	e = dl_run(UT_DL_WAV, dst);
 	assert_equal(e, GF_OK, "%d");
 	state_dur = dl_get_att(UT_DL_STATE, "mediaPresentationDuration=\"");
-	nb_entries = dl_count(UT_DL_STATE, "<S ");
-	assert_true(nb_entries > 0);
+	state_tl = dl_timeline(UT_DL_STATE);
+	assert_not_null(state_tl);
 	if (!open_period) assert_not_null(state_dur);
 
 	/* the call that ends the live session */
@@ -123,9 +127,14 @@ static void dl_session(Bool open_period)
 	assert_not_null(mpd_dur);
 	/* the saved duration is kept when the period was closed */
 	if (!open_period && state_dur && mpd_dur) assert_equal_str(mpd_dur, state_dur);
-	assert_equal(dl_count(UT_DL_MPD, "<S "), nb_entries, "%u");
+	/* the saved timeline entries are kept, values included */
+	mpd_tl = dl_timeline(UT_DL_MPD);
+	assert_not_null(mpd_tl);
+	if (state_tl && mpd_tl) assert_equal_str(mpd_tl, state_tl);
 
 	if (state_dur) gf_free(state_dur);
+	if (state_tl) gf_free(state_tl);
+	if (mpd_tl) gf_free(mpd_tl);
 	if (mpd_type) gf_free(mpd_type);
 	if (mpd_dur) gf_free(mpd_dur);
 	gf_dir_cleanup(UT_DL_DIR);
