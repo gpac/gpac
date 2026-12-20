@@ -1476,8 +1476,8 @@ static JSValue image_setProperty(JSContext *c, JSValueConst obj, JSValueConst va
 		pixels = (MFInt32 *) sf->field.far_ptr;
 		if (sfi->pixels) gf_free(sfi->pixels);
 		len = sfi->width*sfi->height*sfi->numComponents;
-		sfi->pixels = (unsigned char *) gf_malloc(sizeof(char)*len);
-		len = MAX(len, pixels->count);
+		sfi->pixels = (unsigned char *) gf_calloc(len, sizeof(char));
+		len = MIN(len, pixels->count);
 		for (i=0; i<len; i++) sfi->pixels[i] = (u8) pixels->vals[i];
 		changed = 1;
 		break;
