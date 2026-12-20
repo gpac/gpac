@@ -10682,8 +10682,14 @@ static GF_Err dasher_process(GF_Filter *filter)
 				break;
 			}
 			GF_FilterPacket *pck = gf_filter_pid_get_packet(ds->ipid);
-			if (!pck) continue;
 			if (ctx->has_pid_removed) return GF_OK;
+			if (!pck) {
+				//the period start is the smallest timestamp of all streams: wait for a packet on each stream
+				//still running, or a live input whose streams do not arrive together gets the start of the
+				//first one seen, and the others are shifted against it
+				if (!gf_filter_pid_is_eos(ds->ipid)) return GF_OK;
+				continue;
+			}
 
 			u64 ts = gf_filter_pck_get_cts(pck);
 			if (ts != GF_FILTER_NO_TS) {
