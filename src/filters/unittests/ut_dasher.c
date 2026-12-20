@@ -254,6 +254,70 @@ unittest(dasher_scte35_mpd_scale_and_no_duplicate_boundary)
     assert_false(dasher_scte35_transition_at_segment(100, 101, GF_TRUE, 100));
     assert_true(dasher_scte35_transition_at_segment(10, 12, GF_FALSE, 0));
 }
+
+/* purging expired segments (dasher_purge_rep) with no connected output PID, as after a period switch or a context
+reload: segments with a file are kept, since their delete event would be lost; segments without a file (manifest-only
+mode) are purged; with keep_segs nothing is purged and the first entry in the timeshift buffer is set */
+static void purge_list_del(void *list)
+{
+	gf_list_del(list);
+}
+
+static void purge_states_del(void *list)
+{
+	while (gf_list_count(list)) {
+		GF_DASH_SegmentContext *sctx = gf_list_pop_back(list);
+		if (sctx->filepath) gf_free(sctx->filepath);
+		gf_free(sctx);
+	}
+	gf_list_del(list);
+}
+
+static void purge_unconnected_case(Bool with_files, Bool keep_segs, u32 expected_count, u32 expected_first)
+{
+	GF_DasherCtx ctx = {0};
+	GF_DasherPeriod period = {0};
+	GF_MPD mpd = {0};
+	GF_DashStream ds = {0};
+	GF_MPD_Representation rep = {0};
+	u32 i;
+
+	/* the lists are freed when the test ends, also when an assertion aborts it */
+	period.streams = gf_list_new();
+	test_defer(purge_list_del, period.streams);
+	gf_list_add(period.streams, &ds);
+	ctx.current_period = &period;
+	ctx.mpd = &mpd;
+	ctx.keep_segs = keep_segs;
+	rep.state_seg_list = gf_list_new();
+	test_defer(purge_states_del, rep.state_seg_list);
+	/* three 2 s segments, 0-2 s, 2-4 s and 4-6 s */
+	for (i=0; i<3; i++) {
+		GF_DASH_SegmentContext *sctx;
+		GF_SAFEALLOC(sctx, GF_DASH_SegmentContext);
+		assert_not_null(sctx);
+		sctx->time = 2000*i;
+		sctx->dur = 2000;
+		if (with_files) sctx->filepath = gf_strdup("seg.m4s");
+		gf_list_add(rep.state_seg_list, sctx);
+	}
+
+	/* the timeshift buffer starts at 5 s: the first two segments have expired */
+	dasher_purge_rep(&ctx, &rep, NULL, 1000, 5.0, NULL);
+	assert_equal(gf_list_count(rep.state_seg_list), expected_count, "%u");
+	assert_equal(rep.tsb_first_entry, expected_first, "%u");
+}
+
+unittest(dasher_purge_waits_for_connected_output)
+{
+	/* files to delete, output not connected: nothing purged */
+	purge_unconnected_case(GF_TRUE, GF_FALSE, 3, 0);
+	/* no files (manifest-only mode): expired segments purged */
+	purge_unconnected_case(GF_FALSE, GF_FALSE, 1, 0);
+	/* keep_segs: nothing purged, the first entry in the timeshift buffer is the third segment */
+	purge_unconnected_case(GF_TRUE, GF_TRUE, 3, 2);
+}
+
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -263,4 +327,5 @@ unittest_disabled(dasher_ssai_common_cut_clock_and_audio_sample_tolerance, "DASH
 unittest_disabled(dasher_scte35_live_history_bounded_and_stale_replay, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_f16_independent_rendition_origins, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segmenter disabled")
+unittest_disabled(dasher_purge_waits_for_connected_output, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER
