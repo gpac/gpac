@@ -10676,6 +10676,7 @@ static GF_Err dasher_process(GF_Filter *filter)
 	if (!ctx->min_cts_period.den) {
 		u64 min_ts=0, min_timescale = 0;
 		u32 num_ready=0, num_blocked=0;
+		Bool wait_pck = GF_FALSE, blocking_ref = GF_FALSE;
 		for (i=0; i<count; i++) {
 			GF_DashStream *ds = gf_list_get(ctx->current_period->streams, i);
 			if (ctx->force_period_switch) {
@@ -10688,9 +10689,10 @@ static GF_Err dasher_process(GF_Filter *filter)
 				//still running, or a live input whose streams do not arrive together gets the start of the
 				//first one seen, and the others are shifted against it
 				//sparse streams (text) may legitimately have no packet for a long time, do not wait for them
-				if (!gf_filter_pid_is_eos(ds->ipid) && !gf_filter_pid_is_sparse(ds->ipid)) return GF_OK;
+				if (!gf_filter_pid_is_eos(ds->ipid) && !gf_filter_pid_is_sparse(ds->ipid)) wait_pck = GF_TRUE;
 				continue;
 			}
+			if (gf_filter_pck_is_blocking_ref(pck)) blocking_ref = GF_TRUE;
 
 			u64 ts = gf_filter_pck_get_cts(pck);
 			if (ts != GF_FILTER_NO_TS) {
@@ -10698,7 +10700,8 @@ static GF_Err dasher_process(GF_Filter *filter)
 				//Not doing so will set the rep PTO to the delay, canceling the delay ...
 				if (ds->pts_minus_cts<0)
 					ts = ts + ds->pts_minus_cts;
-				if (!min_ts || gf_timestamp_less(ts, ds->timescale, min_ts, min_timescale)) {
+				//a minimum of 0 is a valid one, check the timescale to know if a minimum is set
+				if (!min_timescale || gf_timestamp_less(ts, ds->timescale, min_ts, min_timescale)) {
 					min_ts = ts;
 					min_timescale = ds->timescale;
 				}
@@ -10706,6 +10709,8 @@ static GF_Err dasher_process(GF_Filter *filter)
 			num_ready++;
 			if (gf_filter_pid_would_block(ds->ipid)) num_blocked++;
 		}
+		//wait unless a packet we hold blocks its source, which may then never deliver the missing ones
+		if (wait_pck && !blocking_ref) return GF_OK;
 		if (count) {
 			if (num_ready < num_blocked) return GF_OK;
 		}
