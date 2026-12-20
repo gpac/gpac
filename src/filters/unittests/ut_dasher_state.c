@@ -1,7 +1,9 @@
 #include "tests.h"
 #include <gpac/filters.h>
 
-#if !defined(GPAC_DISABLE_DASHER) && !defined(GPAC_DISABLE_ISOM_WRITE) && !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
+//the test runs file input, the PCM reframer, the dasher, the MP4 muxer and file output
+#if !defined(GPAC_DISABLE_DASHER) && !defined(GPAC_DISABLE_ISOM_WRITE) && !defined(GPAC_DISABLE_ISOM_FRAGMENTS) \
+	&& !defined(GPAC_DISABLE_FIN) && !defined(GPAC_DISABLE_FOUT) && !defined(GPAC_DISABLE_RFPCM) && !defined(GPAC_DISABLE_MP4MX)
 
 /* Regression test for #4208: a live session saved with the state option, then the dmode=dynlast call that turns its
 manifest static. When the previous session ended its period (the input reached its end), no period is open after the
@@ -142,7 +144,7 @@ unittest(dasher_dynlast_reload_open_period)
 
 #else
 
-unittest_disabled(dasher_dynlast_reload_closed_period, "DASH segmenter or ISOBMFF fragment writing disabled")
-unittest_disabled(dasher_dynlast_reload_open_period, "DASH segmenter or ISOBMFF fragment writing disabled")
+unittest_disabled(dasher_dynlast_reload_closed_period, "file input or output, PCM reframer, DASH segmenter or MP4 fragment muxer disabled")
+unittest_disabled(dasher_dynlast_reload_open_period, "file input or output, PCM reframer, DASH segmenter or MP4 fragment muxer disabled")
 
 #endif
