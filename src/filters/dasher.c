@@ -5514,9 +5514,9 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 		target_ds = gf_list_get(ctx->current_period->streams, 0);
 
 	//a file delete event sent on an output PID with no destination is lost: after a period switch or a context
-	//reload, segments of previous periods may expire before the new output is connected, keep them until it is
-	if (!ctx->keep_segs && (!target_ds || !target_ds->opid || !gf_filter_pid_enum_destinations(target_ds->opid, 0)))
-		return;
+	//reload, segments of previous periods may expire before the new output is connected, keep their files until it is
+	//(segments without a file, as in manifest-only mode, are purged as usual)
+	Bool can_delete = (target_ds && target_ds->opid && gf_filter_pid_enum_destinations(target_ds->opid, 0)) ? GF_TRUE : GF_FALSE;
 
 	dasher_set_tsb_first_entry(rep, owned_set, 0);
 	u32 state_idx=0;
@@ -5538,6 +5538,9 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 			dur = (Double) sctx->dur;
 			dur /= mpd_timescale;
 			if (time + dur >= max_ptime)
+				keep_seg = GF_TRUE;
+			//expired, but its file cannot be deleted yet
+			else if (sctx->filepath && !ctx->keep_segs && !can_delete)
 				keep_seg = GF_TRUE;
 		}
 		//end of list or first segment to keep: remember the first entry still in the timeshift buffer
