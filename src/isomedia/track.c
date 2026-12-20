@@ -556,23 +556,38 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 	//the sample count and the fragment values land on the first samples
 	if (num_first_sample_in_traf) {
 		GF_SampleTableBox *stbl = trak->Media->information->sampleTable;
-		u32 nb_dep = stbl->SampleDep ? stbl->SampleDep->sampleCount : 0;
-		u32 nb_new = 0;
+		u64 nb_new = 0;
 		for (k=0; k<gf_list_count(traf->TrackRuns); k++) {
 			GF_TrackFragmentRunBox *trun = gf_list_get(traf->TrackRuns, k);
 			nb_new += trun->sample_count;
 		}
 		//no sample in this traf, nothing will be appended
 		if (nb_new) {
-			if (!stbl->CompositionOffset) {
-				for (k=0; k<num_first_sample_in_traf; k++) {
-					GF_Err e = stbl_AppendCTSOffset(stbl, 0);
-					if (e) return e;
-				}
+			if ((u64) num_first_sample_in_traf + nb_new > GF_UINT_MAX) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Sample count overflow while merging "LLU" fragment samples\n", nb_new));
+				return GF_ISOM_INVALID_FILE;
 			}
-			for (k=nb_dep; k<num_first_sample_in_traf; k++) {
-				GF_Err e = stbl_AppendDependencyType(stbl, 0, 0, 0, 0);
+			if (!stbl->CompositionOffset) {
+				//one run of zero offsets for all samples already in the track
+				GF_Err e = stbl_AppendCTSOffset(stbl, 0);
 				if (e) return e;
+				stbl->CompositionOffset->entries[0].sampleCount = num_first_sample_in_traf;
+				stbl->CompositionOffset->w_LastSampleNumber = num_first_sample_in_traf;
+			}
+			if (!stbl->SampleDep || (stbl->SampleDep->sampleCount < num_first_sample_in_traf)) {
+				GF_SampleDependencyTypeBox *sdtp;
+				if (!stbl->SampleDep) {
+					stbl->SampleDep = (GF_SampleDependencyTypeBox *) gf_isom_box_new_parent(&stbl->child_boxes, GF_ISOM_BOX_TYPE_SDTP);
+					if (!stbl->SampleDep) return GF_OUT_OF_MEM;
+				}
+				sdtp = stbl->SampleDep;
+				if (sdtp->sample_alloc < num_first_sample_in_traf) {
+					sdtp->sample_info = (u8*) gf_realloc(sdtp->sample_info, sizeof(u8) * num_first_sample_in_traf);
+					if (!sdtp->sample_info) return GF_OUT_OF_MEM;
+					sdtp->sample_alloc = num_first_sample_in_traf;
+				}
+				memset(&sdtp->sample_info[sdtp->sampleCount], 0, sizeof(u8) * (num_first_sample_in_traf - sdtp->sampleCount));
+				sdtp->sampleCount = num_first_sample_in_traf;
 			}
 		}
 	}
