@@ -10687,7 +10687,8 @@ static GF_Err dasher_process(GF_Filter *filter)
 				//the period start is the smallest timestamp of all streams: wait for a packet on each stream
 				//still running, or a live input whose streams do not arrive together gets the start of the
 				//first one seen, and the others are shifted against it
-				if (!gf_filter_pid_is_eos(ds->ipid)) return GF_OK;
+				//sparse streams (text) may legitimately have no packet for a long time, do not wait for them
+				if (!gf_filter_pid_is_eos(ds->ipid) && !gf_filter_pid_is_sparse(ds->ipid)) return GF_OK;
 				continue;
 			}
 
