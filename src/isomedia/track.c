@@ -462,7 +462,7 @@ static u32 saio_get_index(GF_TrackFragmentBox *traf, u32 sample_idx)
 
 GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragmentBox *moof_box, u64 moof_offset, s32 compressed_diff, u64 *cumulated_offset)
 {
-	u32 i, j, chunk_size, track_num;
+	u32 i, j, k, chunk_size, track_num;
 	u64 base_offset, data_offset, traf_duration, tfdt;
 	u32 def_duration, DescIndex, def_size, def_flags;
 	u32 duration, size, flags, prev_trun_data_offset, num_first_sample_in_traf;
@@ -549,6 +549,56 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 	traf_duration = 0;
 
 	num_first_sample_in_traf = trak->Media->information->sampleTable->SampleSize->sampleCount;
+
+	//check the runs before filling anything for the samples already in the track: a run without per-sample
+	//fields is expanded into packed samples, and the total sample count must fit the tables
+	{
+		u64 nb_new = 0;
+		for (k=0; k<gf_list_count(traf->TrackRuns); k++) {
+			trun = gf_list_get(traf->TrackRuns, k);
+			if (! (trun->flags & (GF_ISOM_TRUN_DURATION | GF_ISOM_TRUN_SIZE | GF_ISOM_TRUN_FLAGS | GF_ISOM_TRUN_CTS_OFFSET) ) ) {
+				if (!def_size || (trun->sample_count>0x10000)) {
+					GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid track run for track %d - default size %d num samples %d\n", traf->trex->trackID, def_size, trun->sample_count));
+					return GF_ISOM_INVALID_FILE;
+				}
+			}
+			nb_new += trun->sample_count;
+		}
+		if ((u64) num_first_sample_in_traf + nb_new > GF_UINT_MAX) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Sample count overflow while merging "LLU" fragment samples\n", nb_new));
+			return GF_ISOM_INVALID_FILE;
+		}
+
+		//every fragment sample gets a composition offset and a sample dependency entry, and purging samples
+		//(progressive reading) removes from these tables by count: samples already in the track without an entry
+		//(from a moov with no ctts or no sdtp) get a zero offset and unknown dependencies, or the tables fall behind
+		//the sample count and the fragment values land on the first samples
+		if (num_first_sample_in_traf && nb_new) {
+			GF_SampleTableBox *stbl = trak->Media->information->sampleTable;
+			if (!stbl->CompositionOffset) {
+				//one run of zero offsets for all samples already in the track
+				GF_Err e = stbl_AppendCTSOffset(stbl, 0);
+				if (e) return e;
+				stbl->CompositionOffset->entries[0].sampleCount = num_first_sample_in_traf;
+				stbl->CompositionOffset->w_LastSampleNumber = num_first_sample_in_traf;
+			}
+			if (!stbl->SampleDep || (stbl->SampleDep->sampleCount < num_first_sample_in_traf)) {
+				GF_SampleDependencyTypeBox *sdtp;
+				if (!stbl->SampleDep) {
+					stbl->SampleDep = (GF_SampleDependencyTypeBox *) gf_isom_box_new_parent(&stbl->child_boxes, GF_ISOM_BOX_TYPE_SDTP);
+					if (!stbl->SampleDep) return GF_OUT_OF_MEM;
+				}
+				sdtp = stbl->SampleDep;
+				if (sdtp->sample_alloc < num_first_sample_in_traf) {
+					sdtp->sample_info = (u8*) gf_realloc(sdtp->sample_info, sizeof(u8) * num_first_sample_in_traf);
+					if (!sdtp->sample_info) return GF_OUT_OF_MEM;
+					sdtp->sample_alloc = num_first_sample_in_traf;
+				}
+				memset(&sdtp->sample_info[sdtp->sampleCount], 0, sizeof(u8) * (num_first_sample_in_traf - sdtp->sampleCount));
+				sdtp->sampleCount = num_first_sample_in_traf;
+			}
+		}
+	}
 
 	if (traf->tfdt)
 		tfdt = 1+traf->tfdt->baseMediaDecodeTime;
@@ -687,13 +737,6 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 #endif
 	i=0;
 	while ((trun = (GF_TrackFragmentRunBox *)gf_list_enum(traf->TrackRuns, &i))) {
-		if (! (trun->flags & (GF_ISOM_TRUN_DURATION | GF_ISOM_TRUN_SIZE | GF_ISOM_TRUN_FLAGS | GF_ISOM_TRUN_CTS_OFFSET) ) ) {
-			if (!def_size || (trun->sample_count>0x10000)) {
-				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid track run for track %d - default size %d num samples %d\n", traf->trex->trackID, def_size, trun->sample_count));
-				return GF_ISOM_INVALID_FILE;
-			}
-		}
-
 		//merge the run
 		for (j=0; j<trun->sample_count; j++) {
 			GF_Err e;
@@ -856,6 +899,17 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 				moof_template_size = 0;
 			}
 			if (ent->nb_pack>1) {
+				//the composition offset and sample dependency tables take one entry per sample, and
+				//purging samples (progressive reading) removes from them by count: give each packed
+				//sample its entry, or the tables fall behind the sample count
+				//first_sample_flags only apply to the first sample of the run, the others use the default flags
+				for (k=0; k<ent->nb_pack; k++) {
+					u32 pflags = k ? def_flags : flags;
+					e = stbl_AppendCTSOffset(trak->Media->information->sampleTable, cts_offset);
+					if (e) return e;
+					e = stbl_AppendDependencyType(trak->Media->information->sampleTable, GF_ISOM_GET_FRAG_LEAD(pflags), GF_ISOM_GET_FRAG_DEPENDS(pflags), GF_ISOM_GET_FRAG_DEPENDED(pflags), GF_ISOM_GET_FRAG_REDUNDANT(pflags));
+					if (e) return e;
+				}
 				j+= ent->nb_pack-1;
 				traf_duration += ent->nb_pack*duration;
 				last_dts += (ent->nb_pack-1)*duration;

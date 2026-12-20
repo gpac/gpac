@@ -774,7 +774,7 @@ GF_Err ctts_box_read(GF_Box *s, GF_BitStream *bs)
 		}
 		sampleCount += ptr->entries[i].sampleCount;
 	}
-#ifndef GPAC_DISABLE_ISOM_WRITE
+#if !defined(GPAC_DISABLE_ISOM_WRITE) || !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
 	ptr->w_LastSampleNumber = sampleCount;
 #endif
 	return GF_OK;

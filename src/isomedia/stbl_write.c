@@ -1991,12 +1991,13 @@ GF_Err stbl_AppendCTSOffset(GF_SampleTableBox *stbl, s32 offset)
 		if (!stbl->CompositionOffset) return GF_OUT_OF_MEM;
 	}
 	ctts = stbl->CompositionOffset;
-#ifndef GPAC_DISABLE_ISOM_WRITE
+	//the purge (fragments) also uses the last sample number and the unpacked mode
+#if !defined(GPAC_DISABLE_ISOM_WRITE) || !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
 	ctts->w_LastSampleNumber ++;
 #endif
 
 	if (
-#ifndef GPAC_DISABLE_ISOM_WRITE
+#if !defined(GPAC_DISABLE_ISOM_WRITE) || !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
 		!ctts->unpack_mode &&
 #endif
 		ctts->nb_entries && (ctts->entries[ctts->nb_entries-1].decodingOffset == offset)
