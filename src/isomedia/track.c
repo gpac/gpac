@@ -550,23 +550,31 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 
 	num_first_sample_in_traf = trak->Media->information->sampleTable->SampleSize->sampleCount;
 
-	//every fragment sample gets a composition offset and a sample dependency entry, and purging samples
-	//(progressive reading) removes from these tables by count: samples already in the track without an entry
-	//(from a moov with no ctts or no sdtp) get a zero offset and unknown dependencies, or the tables fall behind
-	//the sample count and the fragment values land on the first samples
-	if (num_first_sample_in_traf) {
-		GF_SampleTableBox *stbl = trak->Media->information->sampleTable;
+	//check the runs before filling anything for the samples already in the track: a run without per-sample
+	//fields is expanded into packed samples, and the total sample count must fit the tables
+	{
 		u64 nb_new = 0;
 		for (k=0; k<gf_list_count(traf->TrackRuns); k++) {
-			GF_TrackFragmentRunBox *trun = gf_list_get(traf->TrackRuns, k);
+			trun = gf_list_get(traf->TrackRuns, k);
+			if (! (trun->flags & (GF_ISOM_TRUN_DURATION | GF_ISOM_TRUN_SIZE | GF_ISOM_TRUN_FLAGS | GF_ISOM_TRUN_CTS_OFFSET) ) ) {
+				if (!def_size || (trun->sample_count>0x10000)) {
+					GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid track run for track %d - default size %d num samples %d\n", traf->trex->trackID, def_size, trun->sample_count));
+					return GF_ISOM_INVALID_FILE;
+				}
+			}
 			nb_new += trun->sample_count;
 		}
-		//no sample in this traf, nothing will be appended
-		if (nb_new) {
-			if ((u64) num_first_sample_in_traf + nb_new > GF_UINT_MAX) {
-				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Sample count overflow while merging "LLU" fragment samples\n", nb_new));
-				return GF_ISOM_INVALID_FILE;
-			}
+		if ((u64) num_first_sample_in_traf + nb_new > GF_UINT_MAX) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Sample count overflow while merging "LLU" fragment samples\n", nb_new));
+			return GF_ISOM_INVALID_FILE;
+		}
+
+		//every fragment sample gets a composition offset and a sample dependency entry, and purging samples
+		//(progressive reading) removes from these tables by count: samples already in the track without an entry
+		//(from a moov with no ctts or no sdtp) get a zero offset and unknown dependencies, or the tables fall behind
+		//the sample count and the fragment values land on the first samples
+		if (num_first_sample_in_traf && nb_new) {
+			GF_SampleTableBox *stbl = trak->Media->information->sampleTable;
 			if (!stbl->CompositionOffset) {
 				//one run of zero offsets for all samples already in the track
 				GF_Err e = stbl_AppendCTSOffset(stbl, 0);
@@ -729,13 +737,6 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 #endif
 	i=0;
 	while ((trun = (GF_TrackFragmentRunBox *)gf_list_enum(traf->TrackRuns, &i))) {
-		if (! (trun->flags & (GF_ISOM_TRUN_DURATION | GF_ISOM_TRUN_SIZE | GF_ISOM_TRUN_FLAGS | GF_ISOM_TRUN_CTS_OFFSET) ) ) {
-			if (!def_size || (trun->sample_count>0x10000)) {
-				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid track run for track %d - default size %d num samples %d\n", traf->trex->trackID, def_size, trun->sample_count));
-				return GF_ISOM_INVALID_FILE;
-			}
-		}
-
 		//merge the run
 		for (j=0; j<trun->sample_count; j++) {
 			GF_Err e;
