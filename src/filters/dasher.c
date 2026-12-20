@@ -7578,7 +7578,12 @@ static GF_Err dasher_switch_period(GF_Filter *filter, GF_DasherCtx *ctx)
 		if (ctx->current_period->period) ctx->is_period_restore = GF_TRUE;
 
 		if (ctx->dmode==GF_DASH_DYNAMIC_LAST) {
-			dasher_udpate_periods_and_manifest(filter, ctx);
+			//the saved context has no open period when the previous session ended its period:
+			//there is no duration to update, only write the final manifest
+			if (ctx->current_period->period)
+				dasher_udpate_periods_and_manifest(filter, ctx);
+			else if (!ctx->gencues && ctx->mpd)
+				dasher_send_manifest(filter, ctx, GF_FALSE);
 			count = gf_list_count(ctx->pids);
 			for (i=0; i<count; i++) {
 				GF_DashStream *ds = gf_list_get(ctx->pids, i);
