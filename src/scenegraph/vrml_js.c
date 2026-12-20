@@ -1417,7 +1417,7 @@ static JSValue image_getProperty(JSContext *c, JSValueConst this_val, int magic)
 	{
 		u32 i, len;
 		JSValue an_obj = JS_NewObjectClass(c, MFInt32Class.class_id);
-		len = sfi->width*sfi->height*sfi->numComponents;
+		len = sfi->pixels ? sfi->width*sfi->height*sfi->numComponents : 0;
 		for (i=0; i<len; i++) {
 			JS_SetPropertyUint32(priv->js_ctx, an_obj, i, JS_NewInt32(c, sfi->pixels[i]) );
 		}
