@@ -7009,13 +7009,23 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 		for (j=0; j<nb_as; j++) {
 			GF_MPD_AdaptationSet *set = gf_list_get(p->adaptation_sets, j);
 			nb_rep = gf_list_count(set->representations);
+			//the MPD writer moves a mimeType shared by all representations to the set; hand it back
+			//to the representations and drop it from the set, so that the writer derives it again
+			//instead of writing it on both elements, which ISO/IEC 23009-1 5.3.3.1 forbids
+			if (set->mime_type) {
+				for (k=0; k<nb_rep; k++) {
+					GF_MPD_Representation *rep = gf_list_get(set->representations, k);
+					if (!rep->mime_type)
+						rep->mime_type = gf_strdup(set->mime_type);
+				}
+				gf_free(set->mime_type);
+				set->mime_type = NULL;
+			}
 			for (k=0; k<nb_rep; k++) {
 				GF_DashStream *ds;
 				char *p_id;
 				GF_MPD_Representation *rep = gf_list_get(set->representations, k);
 				if (! rep->dasher_ctx) continue;
-				if (!rep->mime_type && set->mime_type)
-					rep->mime_type = gf_strdup(set->mime_type);
 
 				//ensure we have the same settings - if not consider the dash stream has been resetup for a new period
 				ds = dasher_get_stream(ctx, rep->dasher_ctx->src_url, rep->dasher_ctx->source_pid, rep->dasher_ctx->period_id, rep->id);
