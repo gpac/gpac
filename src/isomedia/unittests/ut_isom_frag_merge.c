@@ -96,6 +96,7 @@ static void check_samples(GF_ISOFile *mov, u32 nb_moov, s32 cts_offset, u32 nb_p
 		u32 is_leading, depends_on, depended_on, redundant, di;
 		u32 orig_num = i + nb_purged;
 		u32 expected = 0;
+		s32 cts;
 		GF_ISOSample *samp;
 		if (orig_num > nb_moov) expected = ((orig_num - nb_moov - 1) % UT_FRAG_FRAG_SAMPLES) ? 1 : 2;
 		GF_Err e = gf_isom_get_sample_flags(mov, 1, i, &is_leading, &depends_on, &depended_on, &redundant);
@@ -103,9 +104,9 @@ static void check_samples(GF_ISOFile *mov, u32 nb_moov, s32 cts_offset, u32 nb_p
 		assert_equal(depends_on, expected, "%u");
 		samp = gf_isom_get_sample_info(mov, 1, i, &di, NULL);
 		assert_not_null(samp);
-		if (!samp) continue;
-		assert_equal(samp->CTS_Offset, ((orig_num > nb_moov) ? cts_offset : 0), "%d");
+		cts = samp->CTS_Offset;
 		gf_isom_sample_del(&samp);
+		assert_equal(cts, ((orig_num > nb_moov) ? cts_offset : 0), "%d");
 	}
 }
 
@@ -124,6 +125,22 @@ static void check_tables(GF_SampleTableBox *stbl, u32 nb_samples)
 	}
 }
 
+/* cleanups run after the test function, also when an assertion fails, in reverse order of registration */
+static void defer_delete_file(void *name)
+{
+	gf_file_delete((const char *) name);
+}
+
+static void defer_free(void *ptr)
+{
+	gf_free(ptr);
+}
+
+static void defer_close_movie(void *mov)
+{
+	gf_isom_close((GF_ISOFile *) mov);
+}
+
 /* reads the file as progressive reading from a pipe does: the moov and first fragment, purge, then the
 second fragment merged after the purge (with the composition offsets unpacked), purge again */
 static void check_merge_and_purge(u32 nb_moov, s32 cts_offset)
@@ -137,12 +154,12 @@ static void check_merge_and_purge(u32 nb_moov, s32 cts_offset)
 	FILE *f;
 	GF_Err e;
 
+	test_defer(defer_delete_file, UT_FRAG_FILE);
 	e = write_frag_file(nb_moov, cts_offset);
 	assert_equal(e, GF_OK, "%d");
-	if (e) return;
 	e = gf_file_load_data(UT_FRAG_FILE, &data, &size);
 	assert_equal(e, GF_OK, "%d");
-	if (e) goto exit;
+	test_defer(defer_free, data);
 
 	/* the file ends at the second moof */
 	while (offset + 8 <= size) {
@@ -155,27 +172,23 @@ static void check_merge_and_purge(u32 nb_moov, s32 cts_offset)
 		offset += box_size;
 	}
 	assert_equal(nb_moof, 2, "%u");
-	if (nb_moof != 2) goto exit;
 	f = gf_fopen(UT_FRAG_FILE, "wb");
 	assert_not_null(f);
-	if (!f) goto exit;
 	gf_fwrite(data, offset, f);
 	gf_fclose(f);
 
 	e = gf_isom_open_progressive(UT_FRAG_FILE, 0, 0, GF_FALSE, &mov, &missing);
 	assert_equal(e, GF_OK, "%d");
 	assert_not_null(mov);
-	if (e || !mov) goto exit;
+	test_defer(defer_close_movie, mov);
 	trak = gf_isom_get_track_box(mov, 1);
 	assert_not_null(trak);
-	if (!trak) goto exit;
 	stbl = trak->Media->information->sampleTable;
 
 	/* one entry per sample in each table, or purging underflows */
 	nb_samples = gf_isom_get_sample_count(mov, 1);
 	assert_equal(nb_samples, nb_moov + UT_FRAG_FRAG_SAMPLES, "%u");
 	check_tables(stbl, nb_samples);
-	if (!stbl->SampleDep || (stbl->SampleDep->sampleCount != nb_samples)) goto exit;
 	check_samples(mov, nb_moov, cts_offset, 0, nb_samples);
 
 	/* purge one sample, then all but the last two, as progressive reading does */
@@ -192,7 +205,6 @@ static void check_merge_and_purge(u32 nb_moov, s32 cts_offset)
 	/* the second fragment arrives */
 	f = gf_fopen(UT_FRAG_FILE, "wb");
 	assert_not_null(f);
-	if (!f) goto exit;
 	gf_fwrite(data, size, f);
 	gf_fclose(f);
 	e = gf_isom_refresh_fragmented(mov, &missing, UT_FRAG_FILE);
@@ -200,17 +212,11 @@ static void check_merge_and_purge(u32 nb_moov, s32 cts_offset)
 	nb_samples = gf_isom_get_sample_count(mov, 1);
 	assert_equal(nb_samples, 2 + UT_FRAG_FRAG_SAMPLES, "%u");
 	check_tables(stbl, nb_samples);
-	if (!stbl->SampleDep || (stbl->SampleDep->sampleCount != nb_samples)) goto exit;
 	check_samples(mov, nb_moov, cts_offset, nb_purged, nb_samples);
 
 	e = gf_isom_purge_samples(mov, 1, nb_samples - 1);
 	assert_equal(e, GF_OK, "%d");
 	check_tables(stbl, 1);
-
-exit:
-	if (mov) gf_isom_close(mov);
-	if (data) gf_free(data);
-	gf_file_delete(UT_FRAG_FILE);
 }
 
 unittest(isom_frag_merge_packed_runs_dependency_entries)
