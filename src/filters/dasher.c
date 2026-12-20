@@ -5513,6 +5513,11 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 	if (!target_ds)
 		target_ds = gf_list_get(ctx->current_period->streams, 0);
 
+	//a file delete event sent on an output PID with no destination is lost: after a period switch or a context
+	//reload, segments of previous periods may expire before the new output is connected, keep them until it is
+	if (!ctx->keep_segs && (!target_ds || !target_ds->opid || !gf_filter_pid_enum_destinations(target_ds->opid, 0)))
+		return;
+
 	dasher_set_tsb_first_entry(rep, owned_set, 0);
 	u32 state_idx=0;
 	while (1) {
