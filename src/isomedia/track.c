@@ -550,22 +550,30 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 
 	num_first_sample_in_traf = trak->Media->information->sampleTable->SampleSize->sampleCount;
 
-	//every fragment sample gets a sample dependency entry, and purging samples (progressive reading)
-	//removes from that table by count: samples already in the track without an entry (from the moov,
-	//which usually has no sdtp) get one with unknown dependencies, or the table falls behind the sample count
+	//every fragment sample gets a composition offset and a sample dependency entry, and purging samples
+	//(progressive reading) removes from these tables by count: samples already in the track without an entry
+	//(from a moov with no ctts or no sdtp) get a zero offset and unknown dependencies, or the tables fall behind
+	//the sample count and the fragment values land on the first samples
 	if (num_first_sample_in_traf) {
-		GF_SampleDependencyTypeBox *sdtp = trak->Media->information->sampleTable->SampleDep;
-		u32 nb_dep = sdtp ? sdtp->sampleCount : 0;
+		GF_SampleTableBox *stbl = trak->Media->information->sampleTable;
+		u32 nb_dep = stbl->SampleDep ? stbl->SampleDep->sampleCount : 0;
 		u32 nb_new = 0;
 		for (k=0; k<gf_list_count(traf->TrackRuns); k++) {
 			GF_TrackFragmentRunBox *trun = gf_list_get(traf->TrackRuns, k);
 			nb_new += trun->sample_count;
 		}
 		//no sample in this traf, nothing will be appended
-		if (!nb_new) nb_dep = num_first_sample_in_traf;
-		for (k=nb_dep; k<num_first_sample_in_traf; k++) {
-			GF_Err e = stbl_AppendDependencyType(trak->Media->information->sampleTable, 0, 0, 0, 0);
-			if (e) return e;
+		if (nb_new) {
+			if (!stbl->CompositionOffset) {
+				for (k=0; k<num_first_sample_in_traf; k++) {
+					GF_Err e = stbl_AppendCTSOffset(stbl, 0);
+					if (e) return e;
+				}
+			}
+			for (k=nb_dep; k<num_first_sample_in_traf; k++) {
+				GF_Err e = stbl_AppendDependencyType(stbl, 0, 0, 0, 0);
+				if (e) return e;
+			}
 		}
 	}
 

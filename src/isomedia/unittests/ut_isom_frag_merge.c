@@ -1,10 +1,12 @@
 #include "tests.h"
 #include <gpac/internal/isomedia_dev.h>
 
-/* Regression tests for #4202: merging track fragments must keep one sample
-dependency (sdtp) entry per sample, since purging samples during progressive
-reading removes from that table by count. The fragments written here hold runs
-of equal size, duration and flags, which the reader merges as packed runs. */
+/* Regression tests for #4202: merging track fragments must keep one composition
+offset (ctts) and one sample dependency (sdtp) entry per sample, including the
+samples already in the moov, since reading takes the values by sample number and
+purging samples during progressive reading removes from these tables by count.
+Without composition offsets, the fragments written here hold runs of equal size,
+duration and flags, which the reader merges as packed runs. */
 
 #if !defined(GPAC_DISABLE_ISOM) && !defined(GPAC_DISABLE_ISOM_WRITE) && !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
 
@@ -14,9 +16,10 @@ of equal size, duration and flags, which the reader merges as packed runs. */
 #define UT_FRAG_MOOV_SAMPLES 3
 #define UT_FRAG_FRAG_SAMPLES 4
 
-/* writes nb_moov samples in the moov, then two fragments of UT_FRAG_FRAG_SAMPLES samples each;
-in each fragment, the first sample is sync and depends on no other, the following ones are not sync and depend on others */
-static GF_Err write_frag_file(u32 nb_moov)
+/* writes nb_moov samples in the moov (no composition offset, so no ctts), then two fragments of UT_FRAG_FRAG_SAMPLES
+samples each with the given composition offset; in each fragment, the first sample is sync and depends on no other,
+the following ones are not sync and depend on others */
+static GF_Err write_frag_file(u32 nb_moov, s32 cts_offset)
 {
 	GF_ISOFile *mov;
 	GF_GenericSampleDescription desc = {0};
@@ -67,6 +70,7 @@ static GF_Err write_frag_file(u32 nb_moov)
 			samp.dataLength = UT_FRAG_SAMPLE_SIZE;
 			samp.DTS = dts;
 			samp.IsRAP = i ? RAP_NO : RAP;
+			samp.CTS_Offset = cts_offset;
 			e = gf_isom_fragment_add_sample(mov, track_id, &samp, desc_index, UT_FRAG_SAMPLE_DUR, 0, 0, GF_FALSE);
 			if (e) goto exit;
 			e = gf_isom_fragment_set_sample_flags(mov, track_id, 0, i ? 1 : 2, 0, 0);
@@ -85,17 +89,23 @@ exit:
 
 /* checks the dependency entries of samples first_sample to nb_samples: samples from the moov have no known
 dependency, and first_sample_flags only apply to the first sample of each fragment */
-static void check_dependencies(GF_ISOFile *mov, u32 nb_moov, u32 nb_purged, u32 first_sample, u32 nb_samples)
+static void check_samples(GF_ISOFile *mov, u32 nb_moov, s32 cts_offset, u32 nb_purged, u32 nb_samples)
 {
 	u32 i;
-	for (i=first_sample; i<=nb_samples; i++) {
-		u32 is_leading, depends_on, depended_on, redundant;
+	for (i=1; i<=nb_samples; i++) {
+		u32 is_leading, depends_on, depended_on, redundant, di;
 		u32 orig_num = i + nb_purged;
 		u32 expected = 0;
+		GF_ISOSample *samp;
 		if (orig_num > nb_moov) expected = ((orig_num - nb_moov - 1) % UT_FRAG_FRAG_SAMPLES) ? 1 : 2;
 		GF_Err e = gf_isom_get_sample_flags(mov, 1, i, &is_leading, &depends_on, &depended_on, &redundant);
 		assert_equal(e, GF_OK, "%d");
 		assert_equal(depends_on, expected, "%u");
+		samp = gf_isom_get_sample_info(mov, 1, i, &di, NULL);
+		assert_not_null(samp);
+		if (!samp) continue;
+		assert_equal(samp->CTS_Offset, ((orig_num > nb_moov) ? cts_offset : 0), "%d");
+		gf_isom_sample_del(&samp);
 	}
 }
 
@@ -105,12 +115,18 @@ static void check_tables(GF_SampleTableBox *stbl, u32 nb_samples)
 	assert_not_null(stbl->SampleDep);
 	if (stbl->SampleDep) assert_equal(stbl->SampleDep->sampleCount, nb_samples, "%u");
 	assert_not_null(stbl->CompositionOffset);
-	if (stbl->CompositionOffset && stbl->CompositionOffset->unpack_mode) assert_equal(stbl->CompositionOffset->nb_entries, nb_samples, "%u");
+	if (stbl->CompositionOffset) {
+		GF_CompositionOffsetBox *ctts = stbl->CompositionOffset;
+		u32 i, nb_cts = 0;
+		for (i=0; i<ctts->nb_entries; i++) nb_cts += ctts->unpack_mode ? 1 : ctts->entries[i].sampleCount;
+		assert_equal(nb_cts, nb_samples, "%u");
+		assert_equal(ctts->w_LastSampleNumber, nb_samples, "%u");
+	}
 }
 
 /* reads the file as progressive reading from a pipe does: the moov and first fragment, purge, then the
 second fragment merged after the purge (with the composition offsets unpacked), purge again */
-static void check_merge_and_purge(u32 nb_moov)
+static void check_merge_and_purge(u32 nb_moov, s32 cts_offset)
 {
 	GF_ISOFile *mov = NULL;
 	GF_TrackBox *trak;
@@ -121,7 +137,7 @@ static void check_merge_and_purge(u32 nb_moov)
 	FILE *f;
 	GF_Err e;
 
-	e = write_frag_file(nb_moov);
+	e = write_frag_file(nb_moov, cts_offset);
 	assert_equal(e, GF_OK, "%d");
 	if (e) return;
 	e = gf_file_load_data(UT_FRAG_FILE, &data, &size);
@@ -160,14 +176,18 @@ static void check_merge_and_purge(u32 nb_moov)
 	assert_equal(nb_samples, nb_moov + UT_FRAG_FRAG_SAMPLES, "%u");
 	check_tables(stbl, nb_samples);
 	if (!stbl->SampleDep || (stbl->SampleDep->sampleCount != nb_samples)) goto exit;
-	check_dependencies(mov, nb_moov, 0, 1, nb_samples);
+	check_samples(mov, nb_moov, cts_offset, 0, nb_samples);
 
-	/* purge all samples but the last two, as progressive reading does */
+	/* purge one sample, then all but the last two, as progressive reading does */
+	e = gf_isom_purge_samples(mov, 1, 1);
+	assert_equal(e, GF_OK, "%d");
+	check_tables(stbl, nb_samples - 1);
+	check_samples(mov, nb_moov, cts_offset, 1, nb_samples - 1);
 	nb_purged = nb_samples - 2;
-	e = gf_isom_purge_samples(mov, 1, nb_purged);
+	e = gf_isom_purge_samples(mov, 1, nb_purged - 1);
 	assert_equal(e, GF_OK, "%d");
 	check_tables(stbl, 2);
-	check_dependencies(mov, nb_moov, nb_purged, 1, 2);
+	check_samples(mov, nb_moov, cts_offset, nb_purged, 2);
 
 	/* the second fragment arrives */
 	f = gf_fopen(UT_FRAG_FILE, "wb");
@@ -181,7 +201,7 @@ static void check_merge_and_purge(u32 nb_moov)
 	assert_equal(nb_samples, 2 + UT_FRAG_FRAG_SAMPLES, "%u");
 	check_tables(stbl, nb_samples);
 	if (!stbl->SampleDep || (stbl->SampleDep->sampleCount != nb_samples)) goto exit;
-	check_dependencies(mov, nb_moov, nb_purged, 1, nb_samples);
+	check_samples(mov, nb_moov, cts_offset, nb_purged, nb_samples);
 
 	e = gf_isom_purge_samples(mov, 1, nb_samples - 1);
 	assert_equal(e, GF_OK, "%d");
@@ -195,17 +215,24 @@ exit:
 
 unittest(isom_frag_merge_packed_runs_dependency_entries)
 {
-	check_merge_and_purge(0);
+	check_merge_and_purge(0, 0);
 }
 
 unittest(isom_frag_merge_moov_samples_dependency_entries)
 {
-	check_merge_and_purge(UT_FRAG_MOOV_SAMPLES);
+	check_merge_and_purge(UT_FRAG_MOOV_SAMPLES, 0);
+}
+
+/* the fragment samples carry a composition offset, the moov samples have none (no ctts) */
+unittest(isom_frag_merge_moov_samples_composition_offsets)
+{
+	check_merge_and_purge(UT_FRAG_MOOV_SAMPLES, 512);
 }
 
 #else
 
 unittest_disabled(isom_frag_merge_packed_runs_dependency_entries, "ISO media write or fragments disabled")
 unittest_disabled(isom_frag_merge_moov_samples_dependency_entries, "ISO media write or fragments disabled")
+unittest_disabled(isom_frag_merge_moov_samples_composition_offsets, "ISO media write or fragments disabled")
 
 #endif
