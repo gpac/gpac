@@ -258,6 +258,21 @@ unittest(dasher_scte35_mpd_scale_and_no_duplicate_boundary)
 /* purging expired segments (dasher_purge_rep) with no connected output PID, as after a period switch or a context
 reload: segments with a file are kept, since their delete event would be lost; segments without a file (manifest-only
 mode) are purged; with keep_segs nothing is purged and the first entry in the timeshift buffer is set */
+static void purge_list_del(void *list)
+{
+	gf_list_del(list);
+}
+
+static void purge_states_del(void *list)
+{
+	while (gf_list_count(list)) {
+		GF_DASH_SegmentContext *sctx = gf_list_pop_back(list);
+		if (sctx->filepath) gf_free(sctx->filepath);
+		gf_free(sctx);
+	}
+	gf_list_del(list);
+}
+
 static void purge_unconnected_case(Bool with_files, Bool keep_segs, u32 expected_count, u32 expected_first)
 {
 	GF_DasherCtx ctx = {0};
@@ -267,18 +282,20 @@ static void purge_unconnected_case(Bool with_files, Bool keep_segs, u32 expected
 	GF_MPD_Representation rep = {0};
 	u32 i;
 
+	/* the lists are freed when the test ends, also when an assertion aborts it */
 	period.streams = gf_list_new();
+	test_defer(purge_list_del, period.streams);
 	gf_list_add(period.streams, &ds);
 	ctx.current_period = &period;
 	ctx.mpd = &mpd;
 	ctx.keep_segs = keep_segs;
 	rep.state_seg_list = gf_list_new();
+	test_defer(purge_states_del, rep.state_seg_list);
 	/* three 2 s segments, 0-2 s, 2-4 s and 4-6 s */
 	for (i=0; i<3; i++) {
 		GF_DASH_SegmentContext *sctx;
 		GF_SAFEALLOC(sctx, GF_DASH_SegmentContext);
 		assert_not_null(sctx);
-		if (!sctx) break;
 		sctx->time = 2000*i;
 		sctx->dur = 2000;
 		if (with_files) sctx->filepath = gf_strdup("seg.m4s");
@@ -289,14 +306,6 @@ static void purge_unconnected_case(Bool with_files, Bool keep_segs, u32 expected
 	dasher_purge_rep(&ctx, &rep, NULL, 1000, 5.0, NULL);
 	assert_equal(gf_list_count(rep.state_seg_list), expected_count, "%u");
 	assert_equal(rep.tsb_first_entry, expected_first, "%u");
-
-	while (gf_list_count(rep.state_seg_list)) {
-		GF_DASH_SegmentContext *sctx = gf_list_pop_back(rep.state_seg_list);
-		if (sctx->filepath) gf_free(sctx->filepath);
-		gf_free(sctx);
-	}
-	gf_list_del(rep.state_seg_list);
-	gf_list_del(period.streams);
 }
 
 unittest(dasher_purge_waits_for_connected_output)
