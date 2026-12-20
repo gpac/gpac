@@ -550,6 +550,25 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 
 	num_first_sample_in_traf = trak->Media->information->sampleTable->SampleSize->sampleCount;
 
+	//every fragment sample gets a sample dependency entry, and purging samples (progressive reading)
+	//removes from that table by count: samples already in the track without an entry (from the moov,
+	//which usually has no sdtp) get one with unknown dependencies, or the table falls behind the sample count
+	if (num_first_sample_in_traf) {
+		GF_SampleDependencyTypeBox *sdtp = trak->Media->information->sampleTable->SampleDep;
+		u32 nb_dep = sdtp ? sdtp->sampleCount : 0;
+		u32 nb_new = 0;
+		for (k=0; k<gf_list_count(traf->TrackRuns); k++) {
+			GF_TrackFragmentRunBox *trun = gf_list_get(traf->TrackRuns, k);
+			nb_new += trun->sample_count;
+		}
+		//no sample in this traf, nothing will be appended
+		if (!nb_new) nb_dep = num_first_sample_in_traf;
+		for (k=nb_dep; k<num_first_sample_in_traf; k++) {
+			GF_Err e = stbl_AppendDependencyType(trak->Media->information->sampleTable, 0, 0, 0, 0);
+			if (e) return e;
+		}
+	}
+
 	if (traf->tfdt)
 		tfdt = 1+traf->tfdt->baseMediaDecodeTime;
 	else if (traf->tfxd)
