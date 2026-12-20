@@ -462,7 +462,7 @@ static u32 saio_get_index(GF_TrackFragmentBox *traf, u32 sample_idx)
 
 GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragmentBox *moof_box, u64 moof_offset, s32 compressed_diff, u64 *cumulated_offset)
 {
-	u32 i, j, chunk_size, track_num;
+	u32 i, j, k, chunk_size, track_num;
 	u64 base_offset, data_offset, traf_duration, tfdt;
 	u32 def_duration, DescIndex, def_size, def_flags;
 	u32 duration, size, flags, prev_trun_data_offset, num_first_sample_in_traf;
@@ -856,6 +856,15 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 				moof_template_size = 0;
 			}
 			if (ent->nb_pack>1) {
+				//the composition offset and sample dependency tables take one entry per sample, and
+				//purging samples (progressive reading) removes from them by count: give each packed
+				//sample its entry, or the tables fall behind the sample count
+				for (k=0; k<ent->nb_pack; k++) {
+					e = stbl_AppendCTSOffset(trak->Media->information->sampleTable, cts_offset);
+					if (e) return e;
+					e = stbl_AppendDependencyType(trak->Media->information->sampleTable, GF_ISOM_GET_FRAG_LEAD(flags), GF_ISOM_GET_FRAG_DEPENDS(flags), GF_ISOM_GET_FRAG_DEPENDED(flags), GF_ISOM_GET_FRAG_REDUNDANT(flags));
+					if (e) return e;
+				}
 				j+= ent->nb_pack-1;
 				traf_duration += ent->nb_pack*duration;
 				last_dts += (ent->nb_pack-1)*duration;
