@@ -6945,6 +6945,23 @@ static GF_Err dasher_reload_muxed_comp(GF_DasherCtx *ctx, GF_DashStream *base_ds
 	return GF_OK;
 }
 
+//the MPD writer moves a mimeType shared by all representations to the set; hand it back
+//to the representations and drop it from the set, so that the writer derives it again
+//instead of writing it on both elements, which ISO/IEC 23009-1 5.3.3.1 forbids
+static void dasher_reload_set_mime_type(GF_MPD_AdaptationSet *set)
+{
+	u32 k, nb_rep;
+	if (!set->mime_type) return;
+	nb_rep = gf_list_count(set->representations);
+	for (k=0; k<nb_rep; k++) {
+		GF_MPD_Representation *rep = gf_list_get(set->representations, k);
+		if (!rep->mime_type)
+			rep->mime_type = gf_strdup(set->mime_type);
+	}
+	gf_free(set->mime_type);
+	set->mime_type = NULL;
+}
+
 static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 {
 	GF_Err e;
@@ -7009,18 +7026,7 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 		for (j=0; j<nb_as; j++) {
 			GF_MPD_AdaptationSet *set = gf_list_get(p->adaptation_sets, j);
 			nb_rep = gf_list_count(set->representations);
-			//the MPD writer moves a mimeType shared by all representations to the set; hand it back
-			//to the representations and drop it from the set, so that the writer derives it again
-			//instead of writing it on both elements, which ISO/IEC 23009-1 5.3.3.1 forbids
-			if (set->mime_type) {
-				for (k=0; k<nb_rep; k++) {
-					GF_MPD_Representation *rep = gf_list_get(set->representations, k);
-					if (!rep->mime_type)
-						rep->mime_type = gf_strdup(set->mime_type);
-				}
-				gf_free(set->mime_type);
-				set->mime_type = NULL;
-			}
+			dasher_reload_set_mime_type(set);
 			for (k=0; k<nb_rep; k++) {
 				GF_DashStream *ds;
 				char *p_id;

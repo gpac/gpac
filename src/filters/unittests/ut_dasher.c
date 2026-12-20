@@ -254,6 +254,99 @@ unittest(dasher_scte35_mpd_scale_and_no_duplicate_boundary)
     assert_false(dasher_scte35_transition_at_segment(100, 101, GF_TRUE, 100));
     assert_true(dasher_scte35_transition_at_segment(10, 12, GF_FALSE, 0));
 }
+
+static void test_mpd_del(void *mpd)
+{
+	gf_mpd_del(mpd);
+}
+
+static void test_dom_del(void *dom)
+{
+	gf_xml_dom_del(dom);
+}
+
+static void test_file_close(void *file)
+{
+	gf_fclose(file);
+}
+
+static GF_MPD *dasher_test_mpd_from_string(const char *xml, GF_DOMParser *dom)
+{
+	GF_MPD *mpd;
+	assert_equal(gf_xml_dom_parse_string(dom, (char *) xml), GF_OK, "%d");
+	mpd = gf_mpd_new();
+	test_defer(test_mpd_del, mpd);
+	assert_equal(gf_mpd_init_from_dom(gf_xml_dom_get_root(dom), mpd, NULL), GF_OK, "%d");
+	return mpd;
+}
+
+//a Period restored from a context, written again: mimeType on the AdaptationSet or on the
+//Representations, never on both (ISO/IEC 23009-1 5.3.3.1)
+unittest(dasher_reload_mime_type_on_one_level)
+{
+	static const char *state =
+		"<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" profiles=\"urn:mpeg:dash:profile:isoff-live:2011\">"
+		"<Period id=\"p1\" duration=\"PT6S\">"
+		//shared by all representations: the writer moved it to the set
+		"<AdaptationSet id=\"1\" mimeType=\"video/mp4\">"
+		"<Representation id=\"v1\" bandwidth=\"1000\"/>"
+		"<Representation id=\"v2\" bandwidth=\"2000\"/>"
+		"</AdaptationSet>"
+		//a representation with its own value keeps it
+		"<AdaptationSet id=\"2\" mimeType=\"audio/mp4\">"
+		"<Representation id=\"a1\" bandwidth=\"100\"/>"
+		"<Representation id=\"a2\" bandwidth=\"200\" mimeType=\"audio/webm\"/>"
+		"</AdaptationSet>"
+		"</Period>"
+		"</MPD>";
+	GF_DOMParser *dom = gf_xml_dom_new();
+	GF_DOMParser *dom_out = gf_xml_dom_new();
+	GF_MPD *mpd, *written;
+	GF_MPD_Period *period;
+	GF_MPD_AdaptationSet *set;
+	FILE *out;
+	char text[4096];
+	size_t len;
+	u32 i, j;
+
+	test_defer(test_dom_del, dom);
+	test_defer(test_dom_del, dom_out);
+	mpd = dasher_test_mpd_from_string(state, dom);
+	period = gf_list_get(mpd->periods, 0);
+	assert_not_null(period);
+	for (i=0; i<gf_list_count(period->adaptation_sets); i++)
+		dasher_reload_set_mime_type(gf_list_get(period->adaptation_sets, i));
+
+	out = gf_file_temp(NULL);
+	assert_not_null(out);
+	test_defer(test_file_close, out);
+	assert_equal(gf_mpd_write(mpd, out, GF_FALSE), GF_OK, "%d");
+	gf_fseek(out, 0, SEEK_SET);
+	len = gf_fread(text, sizeof(text)-1, out);
+	text[len] = 0;
+
+	written = dasher_test_mpd_from_string(text, dom_out);
+	period = gf_list_get(written->periods, 0);
+	assert_not_null(period);
+	assert_equal(gf_list_count(period->adaptation_sets), 2u, "%u");
+	for (i=0; i<2; i++) {
+		set = gf_list_get(period->adaptation_sets, i);
+		for (j=0; j<gf_list_count(set->representations); j++) {
+			GF_MPD_Representation *rep = gf_list_get(set->representations, j);
+			assert_false(set->mime_type && rep->mime_type);
+		}
+	}
+
+	set = gf_list_get(period->adaptation_sets, 0);
+	assert_not_null(set->mime_type);
+	assert_equal_str(set->mime_type, "video/mp4");
+
+	set = gf_list_get(period->adaptation_sets, 1);
+	assert_true(set->mime_type == NULL);
+	assert_equal_str(((GF_MPD_Representation *) gf_list_get(set->representations, 0))->mime_type, "audio/mp4");
+	assert_equal_str(((GF_MPD_Representation *) gf_list_get(set->representations, 1))->mime_type, "audio/webm");
+}
+
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -263,4 +356,5 @@ unittest_disabled(dasher_ssai_common_cut_clock_and_audio_sample_tolerance, "DASH
 unittest_disabled(dasher_scte35_live_history_bounded_and_stale_replay, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_f16_independent_rendition_origins, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segmenter disabled")
+unittest_disabled(dasher_reload_mime_type_on_one_level, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER
