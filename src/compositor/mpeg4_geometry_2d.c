@@ -738,7 +738,7 @@ static void TraversePointSet2D(GF_Node *node, void *rs, Bool is_destroy)
 		return;
 	}
 
-	if (!ps2D->coord) return;
+	if (!ps2D->coord || (gf_node_get_tag(ps2D->coord) != TAG_MPEG4_Coordinate2D)) return;
 
 	pointset2d_check_changes(node, stack, tr_state);
 
