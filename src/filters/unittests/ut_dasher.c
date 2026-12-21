@@ -254,6 +254,230 @@ unittest(dasher_scte35_mpd_scale_and_no_duplicate_boundary)
     assert_false(dasher_scte35_transition_at_segment(100, 101, GF_TRUE, 100));
     assert_true(dasher_scte35_transition_at_segment(10, 12, GF_FALSE, 0));
 }
+/* with a segment timeline, the first S element is the segment numbered startNumber: when the first entries
+leave the manifest (dasher_purge_segments), startNumber must move with them, in dynamic mode too, and the final
+flush to static must not move it again; without a timeline startNumber stays during the live session, since the
+numbers follow from the period start. With keep_segs the move to static lists the hidden segments again
+(dasher_update_mpd) and startNumber goes back to the first one */
+static void startnum_list_del(void *list)
+{
+	gf_list_del(list);
+}
+
+static void startnum_free(void *ptr)
+{
+	gf_free(ptr);
+}
+
+static void startnum_free_all(void *list)
+{
+	while (gf_list_count(list)) gf_free(gf_list_pop_back(list));
+	gf_list_del(list);
+}
+
+/* three 2 s segments, 0-2 s, 2-4 s and 4-6 s, without files (manifest-only) */
+static GF_List *startnum_segments(void)
+{
+	u32 i;
+	GF_List *list = gf_list_new();
+	test_defer(startnum_free_all, list);
+	for (i=0; i<3; i++) {
+		GF_DASH_SegmentContext *sctx;
+		GF_SAFEALLOC(sctx, GF_DASH_SegmentContext);
+		assert_not_null(sctx);
+		sctx->time = 2000*i;
+		sctx->dur = 2000;
+		gf_list_add(list, sctx);
+	}
+	return list;
+}
+
+static void startnum_timeline(GF_MPD_SegmentTimeline *timeline)
+{
+	GF_MPD_SegmentTimelineEntry *entry;
+	timeline->entries = gf_list_new();
+	test_defer(startnum_free_all, timeline->entries);
+	GF_SAFEALLOC(entry, GF_MPD_SegmentTimelineEntry);
+	assert_not_null(entry);
+	entry->duration = 2000;
+	entry->repeat_count = 2;
+	gf_list_add(timeline->entries, entry);
+}
+
+enum {
+	STARTNUM_NO_TIMELINE = 0,
+	/* timeline and start number in the set's template */
+	STARTNUM_SET,
+	/* timeline in the set's template, start number in the representation's (one template per representation) */
+	STARTNUM_REP,
+};
+
+static void purge_start_number_case(u32 mode, Bool keep_segs, u32 nb_pending, u32 expected_live, u32 expected_static)
+{
+	GF_DasherCtx ctx = {0};
+	GF_DasherPeriod period = {0};
+	GF_MPD mpd = {0};
+	GF_MPD_Period mpd_period = {0};
+	GF_DashStream ds = {0};
+	GF_MPD_Representation rep = {0};
+	GF_MPD_AdaptationSet set = {0};
+	GF_MPD_SegmentTemplate set_template = {0}, rep_template = {0}, *numbered;
+	GF_MPD_SegmentTimeline timeline = {0};
+	u64 period_dur;
+	/* keep_segs keeps the expired segments in the list */
+	u32 nb_kept = keep_segs ? 3 : 1;
+
+	/* the lists are freed when the test ends, also when an assertion aborts it */
+	period.streams = gf_list_new();
+	test_defer(startnum_list_del, period.streams);
+	gf_list_add(period.streams, &ds);
+	period.period = &mpd_period;
+	mpd.periods = gf_list_new();
+	test_defer(startnum_list_del, mpd.periods);
+	gf_list_add(mpd.periods, &mpd_period);
+	mpd_period.adaptation_sets = gf_list_new();
+	test_defer(startnum_list_del, mpd_period.adaptation_sets);
+	gf_list_add(mpd_period.adaptation_sets, &set);
+	set.representations = gf_list_new();
+	test_defer(startnum_list_del, set.representations);
+	gf_list_add(set.representations, &rep);
+	ctx.current_period = &period;
+	ctx.mpd = &mpd;
+	ctx.dmode = GF_MPD_TYPE_DYNAMIC;
+	ctx.tsb = 3;
+	ctx.keep_segs = keep_segs;
+
+	set.segment_template = &set_template;
+	numbered = &set_template;
+	if (mode != STARTNUM_NO_TIMELINE) {
+		startnum_timeline(&timeline);
+		set_template.segment_timeline = &timeline;
+	}
+	if (mode == STARTNUM_REP) {
+		set_template.start_number = (u32) -1;
+		rep.segment_template = &rep_template;
+		numbered = &rep_template;
+	}
+	numbered->start_number = 1;
+	ds.set = &set;
+	ds.owns_set = GF_TRUE;
+	ds.rep = &rep;
+	ds.mpd_timescale = 1000;
+	ds.max_period_dur = 6000;
+	/* segments purged earlier and not yet in the start number, as a state file saved before the start
+	number followed the timeline gives them */
+	ds.nb_segments_purged = nb_pending;
+	rep.state_seg_list = startnum_segments();
+
+	/* 8 s into the period with a 3 s timeshift buffer: the two segments ending before 5 s expire */
+	period_dur = 8000;
+	dasher_purge_segments(&ctx, &period_dur);
+	assert_equal(gf_list_count(rep.state_seg_list), nb_kept, "%u");
+	assert_equal(numbered->start_number, expected_live, "%u");
+	/* nothing more expires at the next manifest update */
+	period_dur = 8000;
+	dasher_purge_segments(&ctx, &period_dur);
+	assert_equal(numbered->start_number, expected_live, "%u");
+	if (mode == STARTNUM_REP)
+		assert_equal(set_template.start_number, (u32) -1, "%u");
+
+	/* final flush to static, nothing more expires */
+	ctx.dmode = GF_MPD_TYPE_DYNAMIC_LAST;
+	period_dur = 6000;
+	dasher_purge_segments(&ctx, &period_dur);
+	assert_equal(numbered->start_number, expected_static, "%u");
+	if (keep_segs && (mode != STARTNUM_NO_TIMELINE))
+		assert_equal(numbered->start_number, 1 + rep.tsb_first_entry, "%u");
+
+	if (keep_segs) {
+		/* end of a dmode=dynauto session: the static manifest lists all the segments again */
+		ctx.move_to_static = GF_TRUE;
+		dasher_update_mpd(&ctx);
+		test_defer(startnum_free, mpd.profiles);
+		assert_equal(rep.tsb_first_entry, 0, "%u");
+		assert_equal(set_template.tsb_first_entry, 0, "%u");
+		assert_equal(numbered->start_number, 1, "%u");
+	}
+}
+
+unittest(dasher_purge_moves_timeline_start_number)
+{
+	/* timeline: the first listed segment is the third one, live and after the flush */
+	purge_start_number_case(STARTNUM_SET, GF_FALSE, 0, 3, 3);
+	purge_start_number_case(STARTNUM_REP, GF_FALSE, 0, 3, 3);
+	/* keep_segs hides the expired segments from the manifest instead of removing them: at the flush the
+	period is 6 s long, the timeshift buffer starts at 3 s and the second segment is listed again */
+	purge_start_number_case(STARTNUM_SET, GF_TRUE, 0, 3, 2);
+	purge_start_number_case(STARTNUM_REP, GF_TRUE, 0, 3, 2);
+	/* four segments were purged before, the state file still has startNumber 1 */
+	purge_start_number_case(STARTNUM_SET, GF_FALSE, 4, 7, 7);
+	/* no timeline: start number moved only at the flush to static, as before */
+	purge_start_number_case(STARTNUM_NO_TIMELINE, GF_FALSE, 0, 1, 3);
+	purge_start_number_case(STARTNUM_NO_TIMELINE, GF_TRUE, 0, 1, 1);
+}
+
+/* a past period whose set has two representations sharing the set's timeline: the timeline loses one
+entry per expired segment, not one per segment of each representation, and startNumber moves once */
+unittest(dasher_purge_past_period_shared_timeline)
+{
+	GF_DasherCtx ctx = {0};
+	GF_DasherPeriod period = {0};
+	GF_MPD mpd = {0};
+	GF_MPD_Period past_period = {0}, current_period = {0};
+	GF_DashStream ds = {0};
+	GF_MPD_Representation rep1 = {0}, rep2 = {0};
+	GF_MPD_AdaptationSet set = {0};
+	GF_MPD_SegmentTemplate set_template = {0};
+	GF_MPD_SegmentTimeline timeline = {0};
+	GF_MPD_SegmentTimelineEntry *entry;
+	u64 period_dur;
+
+	period.streams = gf_list_new();
+	test_defer(startnum_list_del, period.streams);
+	/* a stream of the current period without segments yet */
+	gf_list_add(period.streams, &ds);
+	period.period = &current_period;
+	mpd.periods = gf_list_new();
+	test_defer(startnum_list_del, mpd.periods);
+	gf_list_add(mpd.periods, &past_period);
+	gf_list_add(mpd.periods, &current_period);
+	ctx.current_period = &period;
+	ctx.mpd = &mpd;
+	ctx.dmode = GF_MPD_TYPE_DYNAMIC;
+	ctx.tsb = 3;
+
+	past_period.duration = 6000;
+	current_period.start = 6000;
+	past_period.adaptation_sets = gf_list_new();
+	test_defer(startnum_list_del, past_period.adaptation_sets);
+	gf_list_add(past_period.adaptation_sets, &set);
+	set.representations = gf_list_new();
+	test_defer(startnum_list_del, set.representations);
+	gf_list_add(set.representations, &rep1);
+	gf_list_add(set.representations, &rep2);
+	startnum_timeline(&timeline);
+	set_template.segment_timeline = &timeline;
+	set_template.timescale = 1000;
+	set_template.start_number = 1;
+	set.segment_template = &set_template;
+	rep1.state_seg_list = startnum_segments();
+	rep2.state_seg_list = startnum_segments();
+
+	/* 2 s into the current period with a 3 s timeshift buffer: the past period's segments ending
+	before its 5 s mark expire, its last segment stays */
+	period_dur = 2000;
+	dasher_purge_segments(&ctx, &period_dur);
+	assert_equal(gf_list_count(mpd.periods), 2, "%u");
+	assert_equal(gf_list_count(rep1.state_seg_list), 1, "%u");
+	assert_equal(gf_list_count(rep2.state_seg_list), 1, "%u");
+	assert_equal(gf_list_count(timeline.entries), 1, "%u");
+	entry = gf_list_get(timeline.entries, 0);
+	assert_not_null(entry);
+	assert_equal(entry->repeat_count, 0, "%u");
+	assert_equal((u32) entry->start_time, 4000, "%u");
+	assert_equal(set_template.start_number, 3, "%u");
+}
+
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -263,4 +487,6 @@ unittest_disabled(dasher_ssai_common_cut_clock_and_audio_sample_tolerance, "DASH
 unittest_disabled(dasher_scte35_live_history_bounded_and_stale_replay, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_f16_independent_rendition_origins, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segmenter disabled")
+unittest_disabled(dasher_purge_moves_timeline_start_number, "DASH segmenter disabled")
+unittest_disabled(dasher_purge_past_period_shared_timeline, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER

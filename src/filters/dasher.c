@@ -595,6 +595,8 @@ static void dasher_update_rep(GF_DasherCtx *ctx, GF_DashStream *ds);
 static void dasher_reset_stream(GF_Filter *filter, GF_DashStream *ds, Bool is_destroy);
 static void dasher_scte35_clear_schedule(GF_DashStream *ds);
 static void dasher_update_period_duration(GF_DasherCtx *ctx, Bool is_period_switch);
+static Bool dasher_rep_has_timeline(GF_MPD_Representation *rep, GF_MPD_AdaptationSet *set);
+static void dasher_move_start_number(GF_MPD_SegmentTemplate *seg_template, s32 nb_segments);
 static GF_Err dasher_setup_period(GF_Filter *filter, GF_DasherCtx *ctx, GF_DashStream *for_ds);
 static GF_Err dasher_setup_profile(GF_DasherCtx *ctx);
 static void dasher_inject_eods(GF_DasherCtx *ctx, GF_DashStream *ds, Bool forced);
@@ -2192,6 +2194,11 @@ static GF_Err dasher_update_mpd(GF_DasherCtx *ctx)
 				if (as->segment_list) as->segment_list->tsb_first_entry=0;
 				GF_MPD_Representation *rep;
 				while ((rep=gf_list_enum(as->representations, &k))) {
+					//the hidden segments are listed again: take back what they added to the start number
+					if (dasher_rep_has_timeline(rep, as)) {
+						if (k==1) dasher_move_start_number(as->segment_template, - (s32) rep->tsb_first_entry);
+						dasher_move_start_number(rep->segment_template, - (s32) rep->tsb_first_entry);
+					}
 					rep->tsb_first_entry=0;
 					if (rep->segment_template) rep->segment_template->tsb_first_entry = 0;
 					if (rep->segment_list) rep->segment_list->tsb_first_entry = 0;
@@ -5506,8 +5513,36 @@ static void dasher_set_tsb_first_entry(GF_MPD_Representation *rep, GF_MPD_Adapta
 	}
 }
 
-static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_MPD_AdaptationSet *owned_set, u32 mpd_timescale, Double max_ptime, GF_DashStream *active_ds)
+//with a SegmentTimeline, the first S element is the segment numbered startNumber: when the first entries
+//of the timeline leave the manifest, startNumber must move with them, in dynamic mode too, otherwise
+//$Number$ addressing points to segments that are no longer there. The timeline may be the set's while
+//the start number is the representation's
+static Bool dasher_rep_has_timeline(GF_MPD_Representation *rep, GF_MPD_AdaptationSet *set)
 {
+	if (rep && rep->segment_template && rep->segment_template->segment_timeline) return GF_TRUE;
+	if (set && set->segment_template && set->segment_template->segment_timeline) return GF_TRUE;
+	return GF_FALSE;
+}
+
+static void dasher_move_start_number(GF_MPD_SegmentTemplate *seg_template, s32 nb_segments)
+{
+	//don't update an unset start number ((u32)-1), it would wrap around and be serialized
+	if (!seg_template || (seg_template->start_number == (u32) -1)) return;
+	if ((nb_segments<0) && (seg_template->start_number < (u32) -nb_segments)) {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_DASH, ("[Dasher] Cannot move start number %u back by %d segments, keeping it\n", seg_template->start_number, -nb_segments));
+		return;
+	}
+	seg_template->start_number += nb_segments;
+}
+
+//owned_set: the set whose timeline and segment list are purged with this representation, NULL if another representation does it
+//ssr_set: the set whose SSR mode decides if the sub-segment files are deleted
+//returns the number of segments removed from the manifest, negative if keep_segs lists hidden segments again
+static s32 dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_MPD_AdaptationSet *owned_set, GF_MPD_AdaptationSet *ssr_set, u32 mpd_timescale, Double max_ptime, GF_DashStream *active_ds)
+{
+	s32 nb_purged = 0;
+	//with keep_segs, the segments already hidden from the manifest
+	u32 prev_tsb_first_entry = rep->tsb_first_entry;
 	//get a target for file delete events
 	GF_DashStream *target_ds = active_ds;
 	if (!target_ds)
@@ -5539,8 +5574,10 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 		//this must also be done when all segments have expired (end of list), otherwise the manifest
 		//would re-advertise all expired segments with keep_segs - cf #4004
 		if (keep_seg) {
-			if (ctx->keep_segs)
+			if (ctx->keep_segs) {
 				dasher_set_tsb_first_entry(rep, owned_set, state_idx);
+				nb_purged = (s32) state_idx - (s32) prev_tsb_first_entry;
+			}
 			break;
 		}
 		//segment expired but we keep segments: hide it from manifest serialization and check next one
@@ -5555,7 +5592,7 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 			send_file_delete(ctx, target_ds, sctx->filename, sctx->filepath, -1);
 
 			//purge LLHLS frags - index is always 0-based
-			if (sctx->frags && (sctx->llhls_mode==GF_DASH_LL_HLS_SF || (owned_set && owned_set->ssr_mode))) {
+			if (sctx->frags && (sctx->llhls_mode==GF_DASH_LL_HLS_SF || (ssr_set && ssr_set->ssr_mode))) {
 				u32 k;
 				for (k=0; k<sctx->nb_frags; k++) {
 					send_file_delete(ctx, target_ds, sctx->filename, sctx->filepath, k);
@@ -5600,6 +5637,7 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 				dasher_purge_segment_timeline(owned_set->segment_template->segment_timeline, sctx, active_ds ? GF_TRUE : GF_FALSE);
 			}
 		}
+		nb_purged++;
 		if (active_ds) {
 			active_ds->nb_segments_purged ++;
 			active_ds->dur_purged += dur;
@@ -5614,6 +5652,7 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 		gf_free(sctx);
 		gf_list_rem(rep->state_seg_list, 0);
 	}
+	return nb_purged;
 }
 
 static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
@@ -5683,7 +5722,14 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 				}
 				if (!mpd_timescale) mpd_timescale = 1;
 
-				dasher_purge_rep(ctx, rep, set, mpd_timescale, max_ptime, NULL);
+				//as in the current period, what the set shares (its timeline) is purged once, with its first representation
+				//the sub-segment files are deleted for every representation, as before
+				GF_MPD_AdaptationSet *owned_set = (k==1) ? set : NULL;
+				s32 nb_purged = dasher_purge_rep(ctx, rep, owned_set, set, mpd_timescale, max_ptime, NULL);
+				if (dasher_rep_has_timeline(rep, set)) {
+					if (owned_set) dasher_move_start_number(set->segment_template, nb_purged);
+					dasher_move_start_number(rep->segment_template, nb_purged);
+				}
 
 				//with keep_segs, expired segment contexts are kept in the list but are no longer serializable
 				if (gf_list_count(rep->state_seg_list) > (ctx->keep_segs ? rep->tsb_first_entry : 0))
@@ -5717,21 +5763,24 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 		if (min_valid_mpd_time_current < max_ptime)
 			max_ptime = min_valid_mpd_time_current;
 
-		dasher_purge_rep(ctx, ds->rep, ds->owns_set ? ds->set : NULL, ds->mpd_timescale, max_ptime, ds);
+		//segments purged but not yet in the start number: with a timeline, only when the state
+		//was saved by a version that moved the start number at the flush to static only
+		u32 nb_pending = ds->nb_segments_purged;
+		GF_MPD_AdaptationSet *owned_set = ds->owns_set ? ds->set : NULL;
+		s32 nb_purged = dasher_purge_rep(ctx, ds->rep, owned_set, owned_set, ds->mpd_timescale, max_ptime, ds);
 
 		if (max_rem_dur < ds->dur_purged*1000) max_rem_dur = (u64) (ds->dur_purged * 1000);
-		//final flush to static of live session: update start number
-		if (ctx->dmode!=GF_MPD_TYPE_DYNAMIC) {
-			//don't update an unset start number ((u32)-1), it would wrap around and be serialized
-			if (ds->owns_set && ds->set && ds->set->segment_template) {
-				if (ds->set->segment_template->start_number != (u32) -1)
-					ds->set->segment_template->start_number += ds->nb_segments_purged;
-			} else if (ds->rep && ds->rep->segment_template) {
-				if (ds->rep->segment_template->start_number != (u32) -1)
-					ds->rep->segment_template->start_number += ds->nb_segments_purged;
-			}
-			ds->nb_segments_purged = 0;
+		//with a segment timeline, the start number follows the timeline at every purge
+		//otherwise it is updated at the final flush to static of the live session
+		if (dasher_rep_has_timeline(ds->rep, ds->set)) {
+			nb_purged += (s32) nb_pending;
+		} else {
+			if (ctx->dmode==GF_MPD_TYPE_DYNAMIC) continue;
+			nb_purged = ds->nb_segments_purged;
 		}
+		ds->nb_segments_purged = 0;
+		if (ds->owns_set && ds->set) dasher_move_start_number(ds->set->segment_template, nb_purged);
+		dasher_move_start_number(ds->rep->segment_template, nb_purged);
 	}
 	//final flush to static of live session: update period duration
 	if (ctx->dmode!=GF_MPD_TYPE_DYNAMIC) {
