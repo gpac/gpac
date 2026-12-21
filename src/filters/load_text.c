@@ -2021,6 +2021,12 @@ GF_Err ttml_parse_root(GF_XMLNode *root, const char **lang, u32 *tick_rate, u32 
 	*ttml_fps_den = 0;
 	*ttml_sfps = 0;
 
+	//document without root element
+	if (!root) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_PARSER, ("[TTML] Missing root element\n"));
+		return GF_NON_COMPLIANT_BITSTREAM;
+	}
+
 	while ( (att = (GF_XMLAttribute *)gf_list_enum(root->attributes, &i))) {
 		const char *att_name;
 		GF_LOG(GF_LOG_DEBUG, GF_LOG_PARSER, ("[TTML] Found root attribute name %s, value %s\n", att->name, att->value));
