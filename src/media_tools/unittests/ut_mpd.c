@@ -994,6 +994,33 @@ static void check_m3u8_blob_line(u32 line_length, const char *ending, Bool comme
 	gf_free(blob.data);
 }
 
+/* mpd_print_lang() shortens a 3-letter code to its 2-letter code. A language
+ * that has no 2-letter code must keep the 3-letter one, not get an empty value. */
+static void check_mpd_lang(const char *code, const char *expected)
+{
+	char text[64];
+	size_t len;
+	FILE *out = gf_file_temp(NULL);
+
+	assert_not_null(out);
+	mpd_print_lang(out, code, NULL);
+	gf_fseek(out, 0, SEEK_SET);
+	len = gf_fread(text, sizeof(text)-1, out);
+	text[len] = 0;
+	gf_fclose(out);
+	assert_equal_str(text, expected);
+}
+
+unittest(mpd_lang_without_2cc_keeps_3cc)
+{
+	check_mpd_lang("zxx", " lang=\"zxx\"");
+	check_mpd_lang("mul", " lang=\"mul\"");
+	check_mpd_lang("fil", " lang=\"fil\"");
+	check_mpd_lang("eng", " lang=\"en\"");
+	check_mpd_lang("fr", " lang=\"fr\"");
+	check_mpd_lang("und", "");
+}
+
 #else
 unittest_disabled(mpd_hls_scte35_dynamic_rewrite_preserves_cues, "MPD support disabled")
 unittest_disabled(mpd_event_streams, "MPD support disabled")
@@ -1008,4 +1035,5 @@ unittest_disabled(mpd_hls_scte35_nonzero_presentation_time_offset, "MPD support 
 unittest_disabled(mpd_parse_duration_fraction, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_cues_follow_segment_boundaries, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_metadata_and_finite_return_policy, "MPD support disabled")
+unittest_disabled(mpd_lang_without_2cc_keeps_3cc, "MPD support disabled")
 #endif // !defined(GPAC_DISABLE_MPD)
