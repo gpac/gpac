@@ -1769,6 +1769,9 @@ GF_Err gf_bt_parse_proto(GF_BTParser *parser, char *proto_code, GF_List *proto_l
 	char szDefName[1024];
 	Bool isDEF;
 
+	prevproto = parser->parsing_proto;
+	sg = parser->load->scene_graph;
+
 	if (proto_code)
 		str = proto_code;
 	else
@@ -1925,8 +1928,6 @@ next_field:
 		return GF_OK;
 	}
 
-	prevproto = parser->parsing_proto;
-	sg = parser->load->scene_graph;
 	parser->parsing_proto = proto;
 	parser->load->scene_graph = gf_sg_proto_get_graph(proto);
 
@@ -1936,6 +1937,10 @@ next_field:
 		str = gf_bt_get_next(parser, 0);
 		if (!strcmp(str, "PROTO") || !strcmp(str, "EXTERNPROTO")) {
 			gf_bt_parse_proto(parser, str, NULL);
+			if (parser->last_error) {
+				gf_bt_check_unresolved_nodes(parser);
+				goto err;
+			}
 		} else if (!strcmp(str, "DEF")) {
 			isDEF = 1;
 			str = gf_bt_get_next(parser, 0);
@@ -1972,6 +1977,9 @@ next_field:
 	return parser->last_error;
 
 err:
+	parser->is_extern_proto_field = 0;
+	parser->load->scene_graph = sg;
+	parser->parsing_proto = prevproto;
 	if (proto_list) gf_list_del_item(proto_list, proto);
 	gf_sg_proto_del(proto);
 	return parser->last_error;
