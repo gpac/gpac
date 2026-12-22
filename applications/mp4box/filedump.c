@@ -3743,7 +3743,11 @@ void DumpTrackInfo(GF_ISOFile *file, GF_ISOTrackID trackID, Bool full_dump, Bool
 		trackNum = trackID;
 		trackID = gf_isom_get_track_id(file, trackNum);
 	}
-	if (!trackNum) {
+	// trackNum is always nonzero in the is_track_num branch, so the
+	// lookup result must be checked via trackID there: a nonexistent
+	// track number yields trackID 0, and dumping on it leaves library
+	// out-params uninitialized (issue #4196).
+	if (!trackNum || !trackID) {
 		M4_LOG(GF_LOG_ERROR, ("No track with ID %d found\n", trackID));
 		return;
 	}
