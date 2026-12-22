@@ -137,13 +137,14 @@ static GF_FilterPacket *gf_filter_pck_new_alloc_internal(GF_FilterPid *pid, u32 
 
 	if (!pck && (count>=max_reservoir_size)) {
 		if (!closest) return NULL;
-		closest->alloc_size = data_size;
-		closest->data = gf_realloc(closest->data, closest->alloc_size);
-		if (!closest->data) {
-			gf_free(closest);
+		//closest is still in the reservoir, keep it unchanged if we fail
+		char *new_data = gf_realloc(closest->data, data_size);
+		if (!new_data) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_FILTER, ("Failed to allocate new packet on PID %s of filter %s\n", pid->name, pid->filter->name));
 			return NULL;
 		}
+		closest->data = new_data;
+		closest->alloc_size = data_size;
 		pck = closest;
 #ifdef GPAC_MEMORY_TRACKING
 		pid->filter->session->nb_realloc_pck++;

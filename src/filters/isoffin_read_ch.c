@@ -310,18 +310,24 @@ void isor_reader_get_sample_from_item(ISOMChannel *ch)
 
 u8 *isor_sample_alloc(u32 size, void *udta)
 {
-	u8 *output;
+	u8 *output = NULL;
 	ISOMChannel *ch = (ISOMChannel *)udta;
 	if (ch->pck) {
 		if (size<ch->alloc_size) {
 			u32 size;
 			return (u8 *) gf_filter_pck_get_data(ch->pck, &size);
 		}
-		gf_filter_pck_expand(ch->pck, size - ch->alloc_size, &output, NULL, NULL);
+		//on failure the packet keeps its previous size, do not update ch->alloc_size
+		if (gf_filter_pck_expand(ch->pck, size - ch->alloc_size, &output, NULL, NULL) != GF_OK)
+			return NULL;
 		ch->alloc_size = size;
 		return output;
 	}
 	ch->pck = gf_filter_pck_new_alloc(ch->pid, size, &output);
+	if (!ch->pck) {
+		ch->alloc_size = 0;
+		return NULL;
+	}
 	ch->alloc_size = size;
 	return output;
 }
@@ -438,6 +444,11 @@ void isor_reader_get_sample(ISOMChannel *ch)
 								} else {
 									ch->sample = ch->static_sample;
 								}
+							} else if (e<0) {
+								//static_sample no longer holds a valid payload, do not dispatch it
+								ch->sample = NULL;
+								if ((e != GF_ISOM_INCOMPLETE_FILE) && !ch->owner->frag_type)
+									ch->last_state = GF_EOS;
 							}
 						}
 					}
@@ -446,7 +457,7 @@ void isor_reader_get_sample(ISOMChannel *ch)
 				/*we jumped to another segment - if RAP is needed look for closest rap in decoding order and
 				force seek mode*/
 				if (ch->sample && !ch->sample->IsRAP && ch->has_rap && (ch->sample_num != prev_sample+1)) {
-					GF_ISOSample *found = ch->static_sample;
+					u64 samp_dts = ch->sample->DTS;
 					u32 samp_num = ch->sample_num;
 					ch->sample = NULL;
 					ch->static_sample->alloc_size = 0;
@@ -458,9 +469,15 @@ void isor_reader_get_sample(ISOMChannel *ch)
 
 					/*if no sync point in the past, use the first non-sync for the given time*/
 					if (!ch->sample || !ch->sample->data) {
-						ch->sample = ch->static_sample = found;
-						ch->sample_time = ch->sample->DTS;
+						//static_sample was modified by the search above, fetch the non-sync sample again
+						ch->static_sample->alloc_size = 0;
+						ch->static_sample->dataLength = 0;
 						ch->sample_num = samp_num;
+						ch->sample = gf_isom_get_sample_ex(ch->owner->mov, ch->track, samp_num, &sample_desc_index, ch->static_sample, &ch->sample_data_offset);
+						if (ch->sample) {
+							ch->sample->DTS = samp_dts;
+							ch->sample_time = samp_dts;
+						}
 					} else {
 						ch->sample = ch->static_sample;
 						ch->edit_sync_frame = ch->sample_num;
