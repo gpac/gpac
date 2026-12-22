@@ -721,7 +721,7 @@ GF_FilterRegister PipeInRegister = {
 		"The pipeline flush is signaled as EOS while keeping the stream active.\n"
 		"This is typically needed for mux filters waiting for EOS to flush their data.\n"
 		"  \n"
-		"If [-marker]() is set, the following strings (all 8-bytes with `\0` or `\n` terminator) will be scanned:\n"
+		"If [-marker]() is set, the following strings (all 8-bytes with `\\0` or `\\n` terminator) will be scanned:\n"
 		"- `GPACPIF`: triggers a pipeline flush event\n"
 		"- `GPACPIR`: triggers a reconfiguration of the format (used to signal mux type changes)\n"
 		"- `GPACPIC`: triggers a regular end of stream and aborts keepalive\n"
