@@ -5535,6 +5535,48 @@ static void dasher_move_start_number(GF_MPD_SegmentTemplate *seg_template, s32 n
 	seg_template->start_number += nb_segments;
 }
 
+static void dasher_set_start_number(GF_MPD_SegmentTemplate *seg_template, u32 start_number)
+{
+	if (!seg_template || (seg_template->start_number == (u32) -1)) return;
+	seg_template->start_number = start_number;
+}
+
+//called once, when the state is reloaded, for the representations of every period: with a timeline, startNumber
+//is the number of the first segment in the state's segment list, as for EXT-X-MEDIA-SEQUENCE in HLS
+//- a state saved before startNumber followed the timeline keeps the segments purged in the period apart (segsPurged),
+//and that count must be applied once only, also if the period is now a past one;
+//- with keep_segs, the saved startNumber counts the segments hidden from the manifest, which are back in the list
+//after the reload (tsb_first_entry is not saved) and are hidden again, and counted again, at the next purge.
+//The count is dropped, so that a state saved later cannot carry it again. Without a timeline nothing changes:
+//the count is added at the flush to static
+static void dasher_reload_timeline_start_number(GF_MPD *mpd)
+{
+	u32 i=0;
+	GF_MPD_Period *p;
+	while ((p = gf_list_enum(mpd->periods, &i))) {
+		u32 j=0;
+		GF_MPD_AdaptationSet *set;
+		while ((set = gf_list_enum(p->adaptation_sets, &j))) {
+			u32 k=0;
+			GF_MPD_Representation *rep;
+			while ((rep = gf_list_enum(set->representations, &k))) {
+				if (!rep->dasher_ctx) continue;
+				if (!dasher_rep_has_timeline(rep, set)) continue;
+				GF_DASH_SegmentContext *first = gf_list_get(rep->state_seg_list, 0);
+				//as in the purge, the set's template follows its first representation
+				if (first) {
+					if (k==1) dasher_set_start_number(set->segment_template, first->seg_num);
+					dasher_set_start_number(rep->segment_template, first->seg_num);
+				} else {
+					if (k==1) dasher_move_start_number(set->segment_template, (s32) rep->dasher_ctx->segs_purged);
+					dasher_move_start_number(rep->segment_template, (s32) rep->dasher_ctx->segs_purged);
+				}
+				rep->dasher_ctx->segs_purged = 0;
+			}
+		}
+	}
+}
+
 //owned_set: the set whose timeline and segment list are purged with this representation, NULL if another representation does it
 //ssr_set: the set whose SSR mode decides if the sub-segment files are deleted
 //returns the number of segments removed from the manifest, negative if keep_segs lists hidden segments again
@@ -5763,18 +5805,13 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 		if (min_valid_mpd_time_current < max_ptime)
 			max_ptime = min_valid_mpd_time_current;
 
-		//segments purged but not yet in the start number: with a timeline, only when the state
-		//was saved by a version that moved the start number at the flush to static only
-		u32 nb_pending = ds->nb_segments_purged;
 		GF_MPD_AdaptationSet *owned_set = ds->owns_set ? ds->set : NULL;
 		s32 nb_purged = dasher_purge_rep(ctx, ds->rep, owned_set, owned_set, ds->mpd_timescale, max_ptime, ds);
 
 		if (max_rem_dur < ds->dur_purged*1000) max_rem_dur = (u64) (ds->dur_purged * 1000);
 		//with a segment timeline, the start number follows the timeline at every purge
 		//otherwise it is updated at the final flush to static of the live session
-		if (dasher_rep_has_timeline(ds->rep, ds->set)) {
-			nb_purged += (s32) nb_pending;
-		} else {
+		if (!dasher_rep_has_timeline(ds->rep, ds->set)) {
 			if (ctx->dmode==GF_MPD_TYPE_DYNAMIC) continue;
 			nb_purged = ds->nb_segments_purged;
 		}
@@ -7045,6 +7082,8 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 		ctx->mpd = NULL;
 		return GF_URL_ERROR;
 	}
+
+	dasher_reload_timeline_start_number(ctx->mpd);
 
 	//do a first pass to detect any potential changes in input config, if so consider the period over.
 	GF_MPD_Period *first_active_p = NULL;
