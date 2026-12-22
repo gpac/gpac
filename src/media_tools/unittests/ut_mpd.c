@@ -763,6 +763,36 @@ unittest(mpd_parse_duration_fraction)
 	assert_equal(parse_duration("PT1.500S"), (u64) 1500, LLU);
 }
 
+/* a date written by gf_mpd_print_date must read back as the same millisecond: the dasher reloads
+MPD@availabilityStartTime from its state file at every restart of a live session */
+unittest(mpd_date_roundtrip)
+{
+	const u64 base = 1797814973000ULL; // 2026-12-21T01:02:53Z
+	u32 ms, nb_diff = 0;
+	FILE *out;
+
+	assert_equal(gf_mpd_parse_date("2026-12-21T01:02:53.843Z"), base + 843, LLU);
+	assert_equal(gf_mpd_parse_date("2026-12-21T01:02:53Z"), base, LLU);
+	assert_equal(gf_mpd_parse_date("2026-12-21T02:02:53.500+01:00"), base + 500, LLU);
+
+	out = gf_file_temp(NULL);
+	assert_not_null(out);
+	if (!out) return;
+	for (ms = 0; ms < 1000; ms++) {
+		char date[100] = {0};
+		u32 len;
+		gf_fseek(out, 0, SEEK_SET);
+		gf_mpd_print_date(out, NULL, base + ms);
+		len = (u32) gf_ftell(out);
+		if (len >= sizeof(date)) len = sizeof(date) - 1;
+		gf_fseek(out, 0, SEEK_SET);
+		assert_equal((u32) gf_fread(date, len, out), len, "%u");
+		if (gf_mpd_parse_date(date) != base + ms) nb_diff++;
+	}
+	gf_fclose(out);
+	assert_equal(nb_diff, 0, "%u");
+}
+
 /*************************************/
 
 unittest(mpd_hls_scte35_cues_follow_segment_boundaries)
@@ -1006,6 +1036,7 @@ unittest_disabled(mpd_hls_explicit_short_break_endlist, "MPD support disabled")
 unittest_disabled(mpd_hls_explicit_two_rendition_event_fidelity, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_nonzero_presentation_time_offset, "MPD support disabled")
 unittest_disabled(mpd_parse_duration_fraction, "MPD support disabled")
+unittest_disabled(mpd_date_roundtrip, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_cues_follow_segment_boundaries, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_metadata_and_finite_return_policy, "MPD support disabled")
 #endif // !defined(GPAC_DISABLE_MPD)

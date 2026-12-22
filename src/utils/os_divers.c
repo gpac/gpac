@@ -3104,7 +3104,8 @@ u64 gf_net_parse_date(const char *val)
 		current_time = current_time + diff;
 	}
 	current_time *= 1000;
-	ms = (u32) ( (secs - (u32) secs) * 1000);
+	//secs is a float, 53.843 is read as 53.84299850: round to the millisecond, do not truncate
+	ms = (u32) ( (secs - (u32) secs) * 1000 + 0.5);
 	return current_time + ms;
 }
 
