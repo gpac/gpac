@@ -4618,7 +4618,7 @@ void dump_mpeg2_ts(char *mpeg2ts_file, char *out_name, Bool prog_num)
 		if (pid) {
 			dumper.dump_pid = parse_u32(pid+1, "PID");
 			pid[0] = 0;
-			sprintf(dumper.dump, "%s_%d.raw", out_name, dumper.dump_pid);
+			snprintf(dumper.dump, sizeof(dumper.dump), "%s_%d.raw", out_name, dumper.dump_pid);
 			dumper.pes_out = gf_fopen(dumper.dump, "wb");
 #if 0
 			sprintf(dumper.nhml, "%s_%d.nhml", pes_out_name, dumper.dump_pid);
