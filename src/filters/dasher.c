@@ -3061,7 +3061,7 @@ static void dasher_update_rep(GF_DasherCtx *ctx, GF_DashStream *ds)
 		Bool use_ac4 = GF_FALSE;
 		Bool use_dtshd = GF_FALSE;
 		Bool use_dtsx = GF_FALSE;
-		GF_MPD_Descriptor *desc, *desc_audio=NULL;
+		GF_MPD_Descriptor *desc=NULL, *desc_audio=NULL;
 		char value[256];
 		ds->rep->samplerate = ds->sr;
 
@@ -3123,8 +3123,15 @@ static void dasher_update_rep(GF_DasherCtx *ctx, GF_DashStream *ds)
 			sprintf(value, LLX, ds->ch_layout);
 			desc = gf_mpd_descriptor_new(NULL, "tag:dts.com,2018:uhd:audio_channel_configuration", value);
 		} else if (!use_cicp) {
-			sprintf(value, "%d", ds->nb_ch);
-			desc = gf_mpd_descriptor_new(NULL, "urn:mpeg:dash:23003:3:audio_channel_configuration:2011", value);
+			//the value is a channelConfigurationIndex of ISO/IEC 23003-3, not a channel count (ISO/IEC 23009-1 5.8.5.4)
+			//indices 1 to 13 match ISO/IEC 23001-8 ChannelConfiguration, 14 and up are reserved
+			//a layout without an index, such as ambisonics, gets no AudioChannelConfiguration
+			u32 val = ds->ch_layout ? gf_audio_fmt_get_cicp_from_layout(ds->ch_layout) : 255;
+			if (val==255) val = gf_audio_fmt_get_cicp_layout(ds->nb_ch, ds->nb_surround, ds->nb_lfe);
+			if (val && (val<=13)) {
+				sprintf(value, "%u", val);
+				desc = gf_mpd_descriptor_new(NULL, "urn:mpeg:dash:23003:3:audio_channel_configuration:2011", value);
+			}
 		} else {
 			u32 val1 = ds->ch_layout ? gf_audio_fmt_get_cicp_from_layout(ds->ch_layout) : 255;
 			u32 val2 = gf_audio_fmt_get_cicp_layout(ds->nb_ch, ds->nb_surround, ds->nb_lfe);
@@ -3139,7 +3146,7 @@ static void dasher_update_rep(GF_DasherCtx *ctx, GF_DashStream *ds)
 
 		gf_mpd_del_list(ds->rep->audio_channels, gf_mpd_descriptor_free, GF_TRUE);
 
-		gf_list_add(ds->rep->audio_channels, desc);
+		if (desc) gf_list_add(ds->rep->audio_channels, desc);
 		if (desc_audio) gf_list_add(ds->rep->audio_channels, desc_audio);
 
 		if (ds->atmos_complexity_type) {
