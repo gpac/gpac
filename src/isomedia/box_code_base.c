@@ -668,14 +668,17 @@ GF_Err labl_box_read(GF_Box *s,GF_BitStream *bs)
 	GF_LabelBox *ptr = (GF_LabelBox *)s;
 	u32 size;
 
+	ISOM_DECREASE_SIZE(ptr, 6)
+
 	ptr->version = gf_bs_read_int(bs, 8);
 	ptr->flags = gf_bs_read_int(bs, 24);
 
 	ptr->label_id = gf_bs_read_u16(bs);
-	size = (u32) ptr->size - 2;
+	size = (u32) ptr->size;
 
 	GF_READ_STRING_WITH_0END(bs, ptr->language, size);
 
+	if (strlen(ptr->language) >= size) return GF_ISOM_INVALID_FILE;
 	size -= (u32) strlen(ptr->language) + 1;
 
 	GF_READ_STRING_WITH_0END(bs, ptr->label, size);
