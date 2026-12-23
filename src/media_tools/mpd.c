@@ -2279,12 +2279,16 @@ retry_import:
 				rep->samplerate = samplerate;
 			}
 			if (num_channels) {
-				GF_MPD_Descriptor *desc;
-				GF_SAFEALLOC(desc, GF_MPD_Descriptor);
+				GF_MPD_Descriptor *desc = NULL;
+				//the value is a channelConfigurationIndex of ISO/IEC 23003-3, not a channel count (ISO/IEC 23009-1 5.8.5.4)
+				u32 ch_cfg = gf_audio_fmt_get_cicp_layout(num_channels, 0, 0);
+				if (ch_cfg && (ch_cfg<=13)) {
+					GF_SAFEALLOC(desc, GF_MPD_Descriptor);
+				}
 				if (desc) {
 					char szChan[10];
 					desc->scheme_id_uri = gf_strdup("urn:mpeg:dash:23003:3:audio_channel_configuration:2011");
-					snprintf(szChan, 10, "%d", num_channels);
+					snprintf(szChan, 10, "%u", ch_cfg);
 					desc->value = gf_strdup(szChan);
 					if (!rep->audio_channels) rep->audio_channels = gf_list_new();
 					gf_list_add(rep->audio_channels, desc);
