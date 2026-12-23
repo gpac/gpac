@@ -10878,7 +10878,13 @@ u32 gf_dash_group_get_audio_channels(GF_DashClient *dash, u32 idx)
 			continue;
 
 		if (!strcmp(mpd_desc->scheme_id_uri, "urn:mpeg:dash:23003:3:audio_channel_configuration:2011")) {
-			return atoi(mpd_desc->value);
+			//the value is a channelConfigurationIndex of ISO/IEC 23003-3, 1 to 13 matching ISO/IEC 23001-8
+			//a larger value is reserved there, and older manifests wrote the channel count: read it as a count
+			u32 val = atoi(mpd_desc->value);
+			u32 nb_ch = 0;
+			if (val && (val<=13))
+				nb_ch = gf_audio_fmt_get_num_channels_from_layout( gf_audio_fmt_get_layout_from_cicp(val) );
+			return nb_ch ? nb_ch : val;
 		}
 		if (!strcmp(mpd_desc->scheme_id_uri, "urn:mpeg:mpegB:cicp:ChannelConfiguration")) {
 			return gf_audio_fmt_get_num_channels_from_layout( gf_audio_fmt_get_layout_from_cicp(atoi(mpd_desc->value)));
