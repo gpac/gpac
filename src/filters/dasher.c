@@ -608,7 +608,6 @@ static GF_DasherPeriod *dasher_new_period()
 	return period;
 }
 
-#ifndef GPAC_DISABLE_AV_PARSERS
 //Opus channel mapping families other than 0 and 1 (2 and 3 for ambisonics, 255 for none) carry no loudspeaker layout
 static Bool dasher_opus_non_speaker(GF_DashStream *ds)
 {
@@ -622,6 +621,7 @@ static Bool dasher_opus_non_speaker(GF_DashStream *ds)
 	return (ocfg.ChannelMappingFamily > 1) ? GF_TRUE : GF_FALSE;
 }
 
+#ifndef GPAC_DISABLE_AV_PARSERS
 static GF_Err dasher_get_audio_info_with_m4a_sbr_ps(GF_DashStream *ds, const GF_PropertyValue *dsi, u32 *SampleRate, u32 *Channels)
 {
 	GF_M4ADecSpecInfo a_cfg;
