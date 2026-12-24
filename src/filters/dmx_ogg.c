@@ -584,30 +584,36 @@ static Bool oggdmx_process_event(GF_Filter *filter, const GF_FilterEvent *evt)
 	return GF_FALSE;
 }
 
+Bool gf_ogg_parse_picture_header(const u8 *data, u32 data_size, u32 *picture_type, u32 *picture_offset, u32 *picture_size)
+{
+	u32 skip = 8, mlen;
+	if (!data || (data_size < 8)) return GF_FALSE;
+	*picture_type = GF_4CC(data[0], data[1], data[2], data[3]);
+	mlen = GF_4CC(data[4], data[5], data[6], data[7]);
+	if (mlen > data_size - skip) return GF_FALSE;
+	skip += mlen;
+	if (data_size - skip < 4) return GF_FALSE;
+	mlen = GF_4CC(data[skip], data[skip+1], data[skip+2], data[skip+3]);
+	skip += 4;
+	if (mlen > data_size - skip) return GF_FALSE;
+	skip += mlen;
+	//skip (each 32 bits) width, height, depth, nb_cols, then read image size
+	if (data_size - skip < 5 * 4) return GF_FALSE;
+	skip += 4 * 4;
+	*picture_size = GF_4CC(data[skip], data[skip+1], data[skip+2], data[skip+3]);
+	skip += 4;
+	if (*picture_size > data_size - skip) return GF_FALSE;
+	*picture_offset = skip;
+	return GF_TRUE;
+}
+
 static void oggdmx_parse_picture(GF_Filter *filter, GF_OGGStream *st, u8 *data_b64)
 {
-	u32 skip=0;
+	u32 skip=0, type, img_size;
 	u32 osize = (u32) strlen(data_b64);
 	u8 *output = gf_malloc(sizeof(u8) * osize);
 	osize = gf_base64_decode(data_b64, (u32) strlen(data_b64), output, osize);
-	if ((s32) osize == -1 || osize < 8) goto exit;
-
-	u32 type = GF_4CC(output[0], output[1], output[2], output[3]);
-	u32 mlen = GF_4CC(output[4], output[5], output[6], output[7]);
-	skip = 8 + mlen;
-	if (skip > osize) goto exit;
-	//skip desc
-	mlen = GF_4CC(output[skip], output[skip+1], output[skip+2], output[skip+3]);
-	skip += 4 + mlen;
-	if (skip > osize) goto exit;
-
-	//skip (each 32 bits) width,  height, depth, nb_cols
-	skip += 4 * 4;
-	if (skip > osize) goto exit;
-
-	u32 img_size = GF_4CC(output[skip], output[skip+1], output[skip+2], output[skip+3]);
-	skip += 4;
-	if (skip + img_size > osize) goto exit;
+	if ((s32) osize == -1 || !gf_ogg_parse_picture_header(output, osize, &type, &skip, &img_size)) goto exit;
 
 	if (type==3) {
 		GF_OGGDmxCtx *ctx = gf_filter_get_udta(filter);
