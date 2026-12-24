@@ -30,6 +30,33 @@ unittest(vvc_rejects_oversized_poc_cycle)
 	assert_equal(gf_vvc_get_sps_info((u8 *) sps, sizeof(sps), NULL, NULL, NULL, NULL, NULL), GF_NON_COMPLIANT_BITSTREAM, "%d");
 }
 
+unittest(opus_short_packet)
+{
+	u8 packet[] = { 0x03 };
+	assert_equal(gf_opus_check_frame(NULL, packet, sizeof(packet)), (u32) 0, "%u");
+}
+
+unittest(vp9_show_existing_frame_size)
+{
+	const u8 packet[] = { 0x88 };
+	GF_VPConfig cfg;
+	GF_BitStream *bs;
+	Bool key_frame = GF_TRUE;
+	u32 width = 0, height = 0, render_width = 0, render_height = 0;
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.RefFrameWidth[0] = 128;
+	cfg.RefFrameHeight[0] = 72;
+	bs = gf_bs_new(packet, sizeof(packet), GF_BITSTREAM_READ);
+
+	assert_equal(gf_vp9_parse_sample(bs, &cfg, &key_frame, &width, &height, &render_width, &render_height), GF_OK, "%d");
+	assert_false(key_frame);
+	assert_equal(width, (u32) 128, "%u");
+	assert_equal(height, (u32) 72, "%u");
+	assert_equal(render_width, (u32) 128, "%u");
+	assert_equal(render_height, (u32) 72, "%u");
+	gf_bs_del(bs);
+}
+
 unittest(avc_pps_weighted_bipred_idc)
 {
 	AVCState *avc;

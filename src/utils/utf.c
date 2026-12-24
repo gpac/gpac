@@ -675,8 +675,8 @@ GF_Err gf_utf_get_string_from_bom(const u8 *data, u32 size, char **out_ptr, char
 				unicode_type = 1;
 			}
 		} else if ((data[0]==0xEF) && (data[1]==0xBB) && (data[2]==0xBF)) {
-			if (res_size) *res_size = size-4;
-			*result = (char *) (data+4);
+			if (res_size) *res_size = size-3;
+			*result = (char *) (data+3);
 			return GF_OK;
 		}
 	}

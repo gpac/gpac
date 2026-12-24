@@ -1968,7 +1968,7 @@ static void gf_inspect_dump_prores_internal(FILE *dump, u8 *ptr, u64 frame_size,
 	case 2: inspect_printf(dump, " alphaChannel=\"16bits\""); break;
 	default: inspect_printf(dump, " alphaChannel=\"reserved(%d)\"", prores_frame.alpha_channel_type); break;
 	}
-	inspect_printf(dump, " numPictures=\"%d\"" , prores_frame.transfer_characteristics, prores_frame.nb_pic);
+	inspect_printf(dump, " numPictures=\"%d\"" , prores_frame.nb_pic);
 
 	if (dump_crc) {
 		inspect_printf(dump, " crc=\"%d\"" , gf_crc_32(ptr, (u32) frame_size) );

@@ -1020,11 +1020,13 @@ GF_Err av1dmx_parse_vp9(GF_Filter *filter, GF_AV1DmxCtx *ctx)
 	}
 
 	for (i = 0; i < num_frames_in_superframe; ++i) {
+		Bool subframe_key = GF_FALSE;
 		u64 pos2 = gf_bs_get_position(ctx->bs);
-		if (gf_vp9_parse_sample(ctx->bs, ctx->vp_cfg, &key_frame, &width, &height, &renderWidth, &renderHeight) != GF_OK) {
+		if (gf_vp9_parse_sample(ctx->bs, ctx->vp_cfg, &subframe_key, &width, &height, &renderWidth, &renderHeight) != GF_OK) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[VP9Dmx] Error parsing frame\n"));
 			return e;
 		}
+		if (!i) key_frame = subframe_key;
 		e = gf_bs_seek(ctx->bs, pos2 + frame_sizes[i]);
 		if (e) {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[VP9Dmx] Seek bad param (offset "LLU") (1)", pos2 + frame_sizes[i]));

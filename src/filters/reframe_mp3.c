@@ -647,7 +647,7 @@ restart:
 			if (sync[size] !=0xFF) {
 				if ((sync[size]=='T') && (sync[size+1]=='A') && (sync[size+2]=='G')) {
 					skip_id3v1=GF_TRUE;
-				} else {
+				} else if (!ctx->is_sync || bytes_skipped) {
 					GF_LOG(ctx->is_sync ? GF_LOG_WARNING : GF_LOG_DEBUG, GF_LOG_MEDIA, ("[MP3Dmx] invalid frame, resyncing\n"));
 					ctx->is_sync = GF_FALSE;
 					goto drop_byte;

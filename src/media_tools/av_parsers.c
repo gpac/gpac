@@ -2294,7 +2294,12 @@ GF_Err gf_vp9_parse_sample(GF_BitStream *bs, GF_VPConfig *vp9_cfg, Bool *key_fra
 
 	show_existing_frame = gf_bs_read_int_log(bs, 1, "show_existing_frame");
 	if (show_existing_frame == GF_TRUE) {
-		/*frame_to_show_map_idx = */gf_bs_read_int_log(bs, 3, "frame_to_show_map_idx");
+		u32 frame_to_show_map_idx = gf_bs_read_int_log(bs, 3, "frame_to_show_map_idx");
+		*FrameWidth = vp9_cfg->RefFrameWidth[frame_to_show_map_idx];
+		*FrameHeight = vp9_cfg->RefFrameHeight[frame_to_show_map_idx];
+		*renderWidth = *FrameWidth;
+		*renderHeight = *FrameHeight;
+		*key_frame = GF_FALSE;
 		return GF_OK;
 	}
 
@@ -11636,8 +11641,8 @@ u32 gf_opus_check_frame(GF_OpusConfig *ocfg, u8 *data, u32 data_length)
 	u32 block_size;
 
 	if (!data || !data_length) return 0;
-	if (!memcmp(data, "OpusHead", sizeof(char)*8)) return 0;
-	if (!memcmp(data, "OpusTags", sizeof(char)*8)) return 0;
+	if ((data_length >= 8) && !memcmp(data, "OpusHead", sizeof(char)*8)) return 0;
+	if ((data_length >= 8) && !memcmp(data, "OpusTags", sizeof(char)*8)) return 0;
 
 	/*consider the whole packet as Ogg packets and ISOBMFF samples for Opus are framed similarly*/
 	static const int OpusFrameDurIn48k[] = { 480, 960, 1920, 2880, 480, 960, 1920, 2880, 480, 960, 1920, 2880,
@@ -11653,6 +11658,7 @@ u32 gf_opus_check_frame(GF_OpusConfig *ocfg, u8 *data, u32 data_length)
 		block_size *= 2;
 	} else if (c == 3) {
 		/*unknown number of frames*/
+		if (data_length < 2) return 0;
 		int num_frames = data[1] & 0x3f;
 		block_size *= num_frames;
 	}
