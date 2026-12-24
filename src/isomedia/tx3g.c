@@ -260,7 +260,13 @@ GF_Err gf_isom_text_add_text(GF_TextSample *samp, char *text_data, u32 text_len)
 {
 	if (!samp) return GF_BAD_PARAM;
 	if (!text_len) return GF_OK;
-	samp->text = (char*)gf_realloc(samp->text, sizeof(char) * (samp->len + text_len) );
+	if (!text_data) return GF_BAD_PARAM;
+	if (text_len > GF_UINT_MAX - samp->len) return GF_OUT_OF_MEM;
+	{
+		char *text = (char*)gf_realloc(samp->text, sizeof(char) * (samp->len + text_len) );
+		if (!text) return GF_OUT_OF_MEM;
+		samp->text = text;
+	}
 	memcpy(samp->text + samp->len, text_data, sizeof(char) * text_len);
 	samp->len += text_len;
 	return GF_OK;
@@ -659,6 +665,9 @@ GF_TextSample *gf_isom_parse_text_sample(GF_BitStream *bs)
 	if (!bs || !gf_bs_available(bs)) return s;
 
 	s->len = gf_bs_read_u16(bs);
+	/*declared length may exceed the sample payload: gf_bs_read_data copies
+	  nothing on overread, which would leave text uninitialized at declared len*/
+	if (s->len > gf_bs_available(bs)) s->len = (u32) gf_bs_available(bs);
 	if (s->len) {
 		/*2 extra bytes for UTF-16 term char just in case (we don't know if a BOM marker is present or
 		not since this may be a sample carried over RTP*/
@@ -666,7 +675,11 @@ GF_TextSample *gf_isom_parse_text_sample(GF_BitStream *bs)
 		if (!s->text) return NULL;
 		s->text[s->len] = 0;
 		s->text[s->len+1] = 0;
-		gf_bs_read_data(bs, s->text, s->len);
+		if (gf_bs_read_data(bs, s->text, s->len) != s->len) {
+			gf_free(s->text);
+			s->text = NULL;
+			s->len = 0;
+		}
 	}
 
 	while (gf_bs_available(bs)) {
