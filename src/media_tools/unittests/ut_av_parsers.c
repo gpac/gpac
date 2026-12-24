@@ -465,6 +465,28 @@ unittest(ac4_truncated_substream_group)
 	gf_free(frame);
 }
 
+unittest(vorbis_codebook_zero_dimension)
+{
+#ifndef GPAC_DISABLE_OGG
+	GF_VorbisParser vp;
+	/*setup header with a single codebook: dim=0, entries=0, map_type=1.
+	  This used to hang in vorbis_book_maptype1_quantvals (1.0/dim).*/
+	u8 setup[] = {
+		0x05, 'v', 'o', 'r', 'b', 'i', 's',
+		0x00, /*nb_books - 1*/
+		0x00, 0x00, 0x00, /*codebook sync*/
+		0x00, 0x00, /*dim = 0*/
+		0x00, 0x00, 0x00, /*entries = 0*/
+		0x04, /*ordered=0, sparse=0, map_type=1*/
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	};
+	memset(&vp, 0, sizeof(vp));
+	vp.nb_init = 1;
+	vp.channels = 2;
+	assert_true(!gf_vorbis_parse_header(&vp, setup, sizeof(setup)));
+#endif
+}
+
 #else
 unittest_disabled(avc_pps_weighted_bipred_idc, "AV parsers disabled")
 unittest_disabled(av1_annexb_partial_temporal_unit, "AV parsers disabled")
@@ -473,4 +495,5 @@ unittest_disabled(hevc_sps_truncated_long_term_ref_pics, "AV parsers disabled")
 unittest_disabled(hevc_pps_truncated_chroma_qp_list, "AV parsers disabled")
 unittest_disabled(vvc_pps_truncated_slices_in_pic, "AV parsers disabled")
 unittest_disabled(ac4_truncated_substream_group, "AV parsers disabled")
+unittest_disabled(vorbis_codebook_zero_dimension, "AV parsers disabled")
 #endif // !defined(GPAC_DISABLE_AV_PARSERS)

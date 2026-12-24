@@ -11275,14 +11275,22 @@ u32 gf_id3_read_size(GF_BitStream *bs)
 
 static u32 vorbis_book_maptype1_quantvals(u32 entries, u32 dim)
 {
-	u32 vals = (u32)floor(pow(entries, 1.0 / dim));
+	u32 vals;
+	if (!dim || !entries) return 0;
+	vals = (u32)floor(pow(entries, 1.0 / dim));
+	if (!vals) vals = 1;
 	while (1) {
-		u32 acc = 1;
-		u32 acc1 = 1;
+		/*cap the powers at entries+1: vals^dim and (vals+1)^dim overflow
+		  u32 for large dim, which used to wrap and return a wrong count*/
+		u64 acc = 1;
+		u64 acc1 = 1;
 		u32 i;
 		for (i = 0; i < dim; i++) {
-			acc *= vals;
-			acc1 *= vals + 1;
+			if (acc <= entries)
+				acc = (acc > entries / vals) ? (u64)entries + 1 : acc * vals;
+			if (acc1 <= entries)
+				acc1 = (acc1 > entries / (vals + 1)) ? (u64)entries + 1 : acc1 * (vals + 1);
+			if ((acc > entries) && (acc1 > entries)) break;
 		}
 		if (acc <= entries && acc1 > entries) return (vals);
 		else {
@@ -11383,6 +11391,9 @@ Bool gf_vorbis_parse_header(GF_VorbisParser *vp, u8 *data, u32 data_len)
 		dim = oggpack_read(&opb, 16);
 		entries = oggpack_read(&opb, 24);
 		if ((s32)entries < 0) entries = 0;
+		/*a codebook dimension of 0 is invalid and made
+		  vorbis_book_maptype1_quantvals loop forever on 1.0/dim*/
+		if (!dim) return GF_FALSE;
 		if (oggpack_read(&opb, 1) == 0) {
 			if (oggpack_read(&opb, 1)) {
 				for (j = 0; j < entries; j++) {
@@ -11424,7 +11435,10 @@ Bool gf_vorbis_parse_header(GF_VorbisParser *vp, u8 *data, u32 data_len)
 			qq = oggpack_read(&opb, 4) + 1;
 			oggpack_read(&opb, 1);
 			if (map_type == 1) qb = vorbis_book_maptype1_quantvals(entries, dim);
-			else if (map_type == 2) qb = entries * dim;
+			else if (map_type == 2) {
+				if (entries > 0xFFFFFFFFu / dim) return GF_FALSE;
+				qb = entries * dim;
+			}
 			else qb = 0;
 			for (j = 0; j < qb; j++) {
 				ofchk = oggpack_read(&opb, qq);
