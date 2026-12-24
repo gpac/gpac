@@ -177,6 +177,62 @@ static void inspect_printf(FILE *dump, const char *fmt, ...)
 	}
 }
 
+//dump data with XML special characters escaped - dump is NULL when using GPAC logs or no output
+static void inspect_dump_xml_data(FILE *dump, const u8 *data, u32 size)
+{
+	u32 i;
+	char *escaped = NULL, *dst = NULL;
+	if (!dump) {
+		if (size > (GF_UINT_MAX-1) / 6) return;
+		escaped = gf_malloc(6 * (size_t) size + 1);
+		if (!escaped) return;
+		dst = escaped;
+	}
+	for (i=0; i<size; i++) {
+		const char *str = NULL;
+		switch (data[i]) {
+		case '&': str = "&amp;"; break;
+		case '<': str = "&lt;"; break;
+		case '>': str = "&gt;"; break;
+		case '\'': str = "&apos;"; break;
+		case '"': str = "&quot;"; break;
+		default:
+			if (dump) gf_fputc(data[i], dump);
+			else *dst++ = data[i];
+			continue;
+		}
+		if (dump) gf_fprintf(dump, "%s", str);
+		else {
+			size_t len = strlen(str);
+			memcpy(dst, str, len);
+			dst += len;
+		}
+	}
+	if (escaped) {
+		*dst = 0;
+		inspect_printf(NULL, "%s", escaped);
+		gf_free(escaped);
+	}
+}
+
+static void inspect_dump_xml_string(FILE *dump, const char *str)
+{
+	if (str) inspect_dump_xml_data(dump, (const u8 *) str, (u32) strlen(str));
+}
+
+//dump text as CDATA, using a new section whenever the text contains the CDATA end marker
+static void inspect_dump_cdata(FILE *dump, const u8 *data, u32 size)
+{
+	u32 i;
+	inspect_printf(dump, "<![CDATA[");
+	for (i=0; i<size; i++) {
+		if ((i>=2) && (data[i]=='>') && (data[i-1]==']') && (data[i-2]==']'))
+			inspect_printf(dump, "]]><![CDATA[");
+		inspect_printf(dump, "%c", data[i]);
+	}
+	inspect_printf(dump, "]]>\n");
+}
+
 #define DUMP_ATT_STR(_name, _val) if (ctx->xml) { \
 		inspect_printf(dump, " %s=\"%s\"", _name, _val); \
 	} else { \
@@ -2730,6 +2786,29 @@ static void gf_inspect_dump_truehd_frame(FILE *dump, GF_BitStream *bs)
 }
 #endif
 
+static Bool inspect_validate_cenc_key_info(const GF_PropertyValue *att)
+{
+	u32 i, nb_keys, kpos = 3;
+	const u8 *data;
+	if (!att || (att->type != GF_PROP_DATA) || (att->value.data.size < 3)) return GF_FALSE;
+	data = att->value.data.ptr;
+	nb_keys = data[0] ? (((u32) data[1] << 8) | data[2]) : 1;
+	for (i=0; i<nb_keys; i++) {
+		u8 iv_size;
+		if (att->value.data.size - kpos < 17) return GF_FALSE;
+		iv_size = data[kpos];
+		kpos += 17;
+		if (!iv_size) {
+			u8 constant_iv_size;
+			if (kpos >= att->value.data.size) return GF_FALSE;
+			constant_iv_size = data[kpos++];
+			if (constant_iv_size > att->value.data.size - kpos) return GF_FALSE;
+			kpos += constant_iv_size;
+		}
+	}
+	return GF_TRUE;
+}
+
 static void inspect_dump_property(GF_InspectCtx *ctx, FILE *dump, u32 p4cc, const char *pname, const GF_PropertyValue *att, PidCtx *pctx)
 {
 	char szDump[GF_PROP_DUMP_ARG_SIZE];
@@ -2816,6 +2895,10 @@ static void inspect_dump_property(GF_InspectCtx *ctx, FILE *dump, u32 p4cc, cons
 	if (p4cc==GF_PROP_PID_CENC_KEY_INFO) {
 		u32 i, nb_keys, kpos;
 		u8 *data;
+		if (!inspect_validate_cenc_key_info(att)) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("Invalid CENC key info size: %u\n", att->value.data.size));
+			return;
+		}
 		if (ctx->xml) {
 			if (ctx->dtype)
 				inspect_printf(dump, " type=\"%s\"", gf_props_get_type_name(att->type) );
@@ -2920,6 +3003,8 @@ static void inspect_dump_property(GF_InspectCtx *ctx, FILE *dump, u32 p4cc, cons
 				if ((pname_no_space[i]==' ') || (pname_no_space[i]==':')) pname_no_space[i]='_';
 				i++;
 			}
+			inspect_printf(dump, " %s=\"", pname_no_space);
+			gf_free(pname_no_space);
 
 			if ((att->type==GF_PROP_UINT_LIST) || (att->type==GF_PROP_4CC_LIST)) {
 				for (k=0; k < att->value.uint_list.nb_items; k++) {
@@ -2933,14 +3018,12 @@ static void inspect_dump_property(GF_InspectCtx *ctx, FILE *dump, u32 p4cc, cons
 			} else if (att->type==GF_PROP_STRING_LIST) {
 				for (k=0; k < att->value.string_list.nb_items; k++) {
 					if (k) inspect_printf(dump, ", ");
-					gf_xml_dump_string(dump, NULL, (char *) att->value.string_list.vals[k], NULL);
+					inspect_dump_xml_string(dump, (char *) att->value.string_list.vals[k]);
 				}
-			} else if ((att->type==GF_PROP_STRING) || (att->type==GF_PROP_STRING_NO_COPY)) {
-				gf_xml_dump_string(dump, NULL, att->value.string, NULL);
 			} else {
-				inspect_printf(dump, " %s=\"%s\"", pname_no_space, gf_props_dump(p4cc, att, szDump, (GF_PropDumpDataMode) ctx->dump_data));
+				inspect_dump_xml_string(dump, gf_props_dump(p4cc, att, szDump, (GF_PropDumpDataMode) ctx->dump_data));
 			}
-			gf_free(pname_no_space);
+			inspect_printf(dump, "\"");
 		} else if (!p4cc && !strncmp(pname, "scte35", 6)) {
 			dump_scte35_info_m2ts_section(ctx, pctx, dump, pname, att);
 		/*} else if (!p4cc && !strncmp(pname, "temi_l", 6)) {
@@ -2948,7 +3031,9 @@ static void inspect_dump_property(GF_InspectCtx *ctx, FILE *dump, u32 p4cc, cons
 		} else if (!p4cc && !strncmp(pname, "temi_t", 6)) {
 			dump_temi_time(ctx, pctx, dump, pname, att);*/
 		} else {
-			inspect_printf(dump, " %s=\"%s\"", pname ? pname : gf_4cc_to_str(p4cc), gf_props_dump(p4cc, att, szDump, (GF_PropDumpDataMode) ctx->dump_data));
+			inspect_printf(dump, " %s=\"", pname ? pname : gf_4cc_to_str(p4cc));
+			inspect_dump_xml_string(dump, gf_props_dump(p4cc, att, szDump, (GF_PropDumpDataMode) ctx->dump_data));
+			inspect_printf(dump, "\"");
 		}
 	} else {
 		if (ctx->dtype) {
@@ -3965,25 +4050,37 @@ props_done:
 			dflag=1;
 		case GF_CODECID_SUBS_XML:
 		case GF_CODECID_META_XML:
-			if (dflag)
-				inspect_printf(dump, "<![CDATA[");
-			for (i=0; i<size; i++) {
-				gf_fputc(data[i], dump);
+			if (dflag) {
+				inspect_dump_cdata(dump, data, size);
+				break;
 			}
-			if (dflag)
-				inspect_printf(dump, "]]>\n");
+			for (i=0; i<size; i++) {
+				inspect_printf(dump, "%c", data[i]);
+			}
 			break;
 		case GF_CODECID_WEBVTT:
 		{
 			GF_List *cues = gf_webvtt_parse_cues_from_data(data, size, 0, 0);
 			while (gf_list_count(cues)) {
 				GF_WebVTTCue *cue = gf_list_pop_front(cues);
-				if (cue->pre_text) gf_fprintf(dump, "%s\n\n", cue->pre_text);
-				if (cue->id) gf_fprintf(dump, "%s\n", cue->id);
-				if (cue->settings) gf_fprintf(dump, " %s", cue->settings);
-				if (cue->text) gf_fprintf(dump, "%s", cue->text);
-				gf_fprintf(dump, "\n");
-				if (cue->post_text) gf_fprintf(dump, "%s\n\n", cue->post_text);
+				if (cue->pre_text) {
+					inspect_dump_xml_string(dump, cue->pre_text);
+					inspect_printf(dump, "\n\n");
+				}
+				if (cue->id) {
+					inspect_dump_xml_string(dump, cue->id);
+					inspect_printf(dump, "\n");
+				}
+				if (cue->settings) {
+					inspect_printf(dump, " ");
+					inspect_dump_xml_string(dump, cue->settings);
+				}
+				inspect_dump_xml_string(dump, cue->text);
+				inspect_printf(dump, "\n");
+				if (cue->post_text) {
+					inspect_dump_xml_string(dump, cue->post_text);
+					inspect_printf(dump, "\n\n");
+				}
 
 				gf_webvtt_cue_del(cue);
 			}
@@ -4565,7 +4662,9 @@ static void inspect_dump_pid(GF_InspectCtx *ctx, FILE *dump, GF_FilterPid *pid, 
 		} else {
 			elt_name = is_connect ? "PIDConfigure" : "PIDReconfigure";
 		}
-		inspect_printf(dump, "<%s PID=\"%d\" name=\"%s\"",elt_name, pid_idx, gf_filter_pid_get_name(pid) );
+		inspect_printf(dump, "<%s PID=\"%d\" name=\"",elt_name, pid_idx);
+		inspect_dump_xml_string(dump, gf_filter_pid_get_name(pid));
+		inspect_printf(dump, "\"");
 
 		if (pck_for_config)
 			inspect_printf(dump, " packetsSinceLastConfig=\""LLU"\"", pck_for_config);
@@ -4918,7 +5017,9 @@ static void inspect_dump_pid(GF_InspectCtx *ctx, FILE *dump, GF_FilterPid *pid, 
 		inspect_printf(dump, "  <BoxRecord top=\"%d\" left=\"%d\" bottom=\"%d\" right=\"%d\"/>\n", tx3g->default_pos.top, tx3g->default_pos.left, tx3g->default_pos.bottom, tx3g->default_pos.right);
 		inspect_printf(dump, "  <StyleRecord startCharOffset=\"%d\" endCharOffset=\"%d\" fontID=\"%d\" styleFlags=\"%d\" fontSize=\"%d\" textColor=\"%d\"/>\n", tx3g->default_style.startCharOffset, tx3g->default_style.endCharOffset, tx3g->default_style.fontID, tx3g->default_style.style_flags, tx3g->default_style.font_size, tx3g->default_style.text_color);
 		for (i=0; i<tx3g->font_count; i++) {
-			inspect_printf(dump, "  <FontRecord fontID=\"%d\" name=\"%s\"/>\n", tx3g->fonts[i].fontID, tx3g->fonts[i].fontName);
+			inspect_printf(dump, "  <FontRecord fontID=\"%d\" name=\"", tx3g->fonts[i].fontID);
+			inspect_dump_xml_string(dump, tx3g->fonts[i].fontName);
+			inspect_printf(dump, "\"/>\n");
 		}
 		inspect_printf(dump, " </TextConfig>\n");
 		gf_odf_desc_del((GF_Descriptor *)tx3g);
@@ -4935,13 +5036,15 @@ static void inspect_dump_pid(GF_InspectCtx *ctx, FILE *dump, GF_FilterPid *pid, 
 		}
 		inspect_printf(dump, ">\n");
 		inspect_printf(dump, " <TextConfig>");
-		if (!dsi_is_text)
-			inspect_printf(dump, "\n<![CDATA[");
-		for (i=0; i<dsi->value.data.size; i++) {
-			gf_fputc(dsi->value.data.ptr[i], dump);
+		if (!dsi_is_text) {
+			inspect_printf(dump, "\n");
+			inspect_dump_cdata(dump, dsi->value.data.ptr, dsi->value.data.size);
+		} else {
+			u32 cfg_size = dsi->value.data.size;
+			//the config may or may not include the string terminator
+			if (cfg_size && !dsi->value.data.ptr[cfg_size-1]) cfg_size--;
+			inspect_dump_xml_data(dump, dsi->value.data.ptr, cfg_size);
 		}
-		if (!dsi_is_text)
-			inspect_printf(dump, "]]>\n");
 		inspect_printf(dump, " </TextConfig>\n");
 		break;
 	case GF_CODECID_APCH:
@@ -5046,8 +5149,11 @@ static void inspect_dump_pid(GF_InspectCtx *ctx, FILE *dump, GF_FilterPid *pid, 
 				if (acfg.has_ps)
 					inspect_printf(dump, "parametricStereo=\"yes\" ");
 			}
-			if (acfg.comments[0])
-				inspect_printf(dump, "comments=\"%s\" ", acfg.comments);
+			if (acfg.comments[0]) {
+				inspect_printf(dump, "comments=\"");
+				inspect_dump_xml_string(dump, (const char *) acfg.comments);
+				inspect_printf(dump, "\" ");
+			}
 #endif /*GPAC_DISABLE_AV_PARSERS*/
 			inspect_printf(dump, "/>\n");
 		} else {
