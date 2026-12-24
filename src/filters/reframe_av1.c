@@ -1363,6 +1363,7 @@ GF_Err av1dmx_process_buffer(GF_Filter *filter, GF_AV1DmxCtx *ctx, const char *d
 	else if (e) return e;
 
 	while (gf_bs_available(ctx->bs)) {
+		u64 parse_start = gf_bs_get_position(ctx->bs);
 
 		if (ctx->is_iamf) {
 			e = av1dmx_parse_iamf(filter, ctx);
@@ -1378,6 +1379,11 @@ GF_Err av1dmx_process_buffer(GF_Filter *filter, GF_AV1DmxCtx *ctx, const char *d
 			last_obu_end = (u32) gf_bs_get_position(ctx->bs);
 
 		if (e) {
+			break;
+		}
+		if (gf_bs_get_position(ctx->bs) <= parse_start) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[AV1Dmx] Parser made no progress, aborting malformed temporal unit\n"));
+			e = GF_NON_COMPLIANT_BITSTREAM;
 			break;
 		}
 		if (!ctx->is_playing && ctx->opid)

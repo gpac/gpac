@@ -33,6 +33,8 @@
 
 #include <zlib.h>
 
+static void swf_io_error(void *par);
+
 enum
 {
 	SWF_END = 0,
@@ -128,6 +130,7 @@ static void swf_init_decompress(SWFReader *read)
 		read->mem = dst;
 		gf_bs_del(read->bs);
 		read->bs = gf_bs_new(read->mem, dst_size, GF_BITSTREAM_READ);
+		gf_bs_set_eos_callback(read->bs, swf_io_error, read);
 		gf_bs_skip_bytes(read->bs, 8);
 	}
 	else {
