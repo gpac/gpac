@@ -405,6 +405,11 @@ static u32 flac_dmx_samplerates[] =
 #define FLAC_CHANNELS       8
 #define FLAC_MID_SIDE       3
 
+static Bool flac_dmx_is_frame_sync(const u8 *data)
+{
+	return (data[0] == 0xFF) && ((data[1] & 0xFC) == 0xF8);
+}
+
 static Bool flac_parse_header(GF_FLACDmxCtx *ctx, char *data, u32 size, FLACHeader *hdr)
 {
 	u32 block_size, sample_rate, res, top, pos, crc, crc_hdr, ch_lay;
@@ -710,8 +715,9 @@ restart:
 			continue;
 		}
 
-		//we have a next frame, check we are synchronize
-		if ((start[0] != 0xFF) && ((start[1]&0xFC) != 0xF8)) {
+		//we have a next frame, check we are synchronize: both sync bytes must
+		//match and the frame header must parse, otherwise resync on next frame
+		if (!flac_dmx_is_frame_sync(start) || ((next_frame >= 17) && !flac_parse_header(ctx, start, next_frame, &hdr))) {
 			GF_LOG(ctx->is_sync ? GF_LOG_WARNING : GF_LOG_DEBUG, GF_LOG_MEDIA, ("[FLACDmx] invalid frame, dropping %d bytes and resyncing\n", next_frame));
 			ctx->is_sync = GF_FALSE;
 			start += next_frame;
@@ -720,7 +726,6 @@ restart:
 		}
 
 		ctx->is_sync = GF_TRUE;
-		flac_parse_header(ctx,start, next_frame, &hdr);
 		if (hdr.sample_rate != ctx->sample_rate) {
 			ctx->sample_rate = hdr.sample_rate;
 			gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_SAMPLE_RATE, & PROP_UINT(ctx->sample_rate));
