@@ -2509,13 +2509,16 @@ int avi_parse_input_file(avi_t *AVI, int getIndex)
 			if (!chunk_size || chunk_size < 28)
 				continue;
 			chunk_start = en = (char*) gf_malloc(chunk_size);
+			if (!chunk_start) continue;
 
 			if (gf_fseek(AVI->fdes, AVI->video_superindex->aIndex[j].qwOffset, SEEK_SET) == (u64)-1) {
 				gf_free(chunk_start);
 				continue;
 			}
 
-			if (avi_read(AVI->fdes, en, (u32) (AVI->video_superindex->aIndex[j].dwSize+hdrl_len) ) <= 0) {
+			/* a short read would leave the entry count, base offset and entries
+			   below reading uninitialized heap memory */
+			if (avi_read(AVI->fdes, en, chunk_size) != chunk_size) {
 				gf_free(chunk_start);
 				continue;
 			}
@@ -2577,7 +2580,8 @@ int avi_parse_input_file(avi_t *AVI, int getIndex)
 			gf_free(chunk_start);
 		}
 
-		AVI->video_frames = nvi;
+		/* only the entries actually read above are initialized */
+		AVI->video_frames = k;
 		// this should deal with broken 'rec ' odml files.
 		if (AVI->video_frames == 0) {
 			AVI->is_opendml=0;
@@ -2602,13 +2606,16 @@ int avi_parse_input_file(avi_t *AVI, int getIndex)
 				if (!chunk_size || chunk_size < 28)
 					continue;
 				chunk_start = en = (char*)gf_malloc(chunk_size);
+				if (!chunk_start) continue;
 
 				if (gf_fseek(AVI->fdes, AVI->track[audtr].audio_superindex->aIndex[j].qwOffset, SEEK_SET) == (u64)-1) {
 					gf_free(chunk_start);
 					continue;
 				}
 
-				if (avi_read(AVI->fdes, en, (u32) (AVI->track[audtr].audio_superindex->aIndex[j].dwSize+hdrl_len)) <= 0) {
+				/* a short read would leave the entry count, base offset and entries
+				   below reading uninitialized heap memory */
+				if (avi_read(AVI->fdes, en, chunk_size) != chunk_size) {
 					gf_free(chunk_start);
 					continue;
 				}
@@ -2665,7 +2672,8 @@ int avi_parse_input_file(avi_t *AVI, int getIndex)
 				gf_free(chunk_start);
 			}
 
-			AVI->track[audtr].audio_chunks = nai[audtr];
+			/* only the entries actually read above are initialized */
+			AVI->track[audtr].audio_chunks = k;
 			AVI->track[audtr].audio_bytes = tot[audtr];
 		}
 	} // is opendml
