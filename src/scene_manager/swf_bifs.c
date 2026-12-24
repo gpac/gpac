@@ -51,7 +51,7 @@ static GF_Err s2b_insert_symbol(SWFReader *read, GF_Node *n)
 		gf_node_register((GF_Node *)n, (GF_Node *)par);
 	} else {
 		GF_Command *com = gf_sg_command_new(read->load->scene_graph, GF_SG_INDEXED_INSERT);
-		com->node = gf_sg_find_node_by_name(read->load->scene_graph, "DICTIONARY");
+		gf_sg_command_set_node(com, gf_sg_find_node_by_name(read->load->scene_graph, "DICTIONARY"));
 		gf_node_register(com->node, NULL);
 		f = gf_sg_command_field_new(com);
 		f->field_ptr = &f->new_node;
@@ -1567,7 +1567,7 @@ static void s2b_set_field(SWFReader *read, GF_List *dst, GF_Node *n, char *field
 	}
 
 	com = gf_sg_command_new(read->load->scene_graph, (pos<0) ? GF_SG_FIELD_REPLACE : GF_SG_INDEXED_REPLACE);
-	com->node = n;
+	gf_sg_command_set_node(com, n);
 	gf_node_register(com->node, NULL);
 	f = gf_sg_command_field_new(com);
 	f->field_ptr = gf_sg_vrml_field_pointer_new(type);
@@ -1675,7 +1675,7 @@ static GF_Err swf_bifs_place_obj(SWFReader *read, u32 depth, u32 ID, u32 prev_id
 	/*and write command*/
 	com = gf_sg_command_new(read->load->scene_graph, GF_SG_INDEXED_REPLACE);
 	sprintf(szDEF, "CLIP%d_DL", read->current_sprite_id);
-	com->node = gf_sg_find_node_by_name(read->load->scene_graph, szDEF);
+	gf_sg_command_set_node(com, gf_sg_find_node_by_name(read->load->scene_graph, szDEF));
 	gf_node_register(com->node, NULL);
 	f = gf_sg_command_field_new(com);
 	f->field_ptr = &f->new_node;
@@ -1720,7 +1720,7 @@ static GF_Err swf_bifs_remove_obj(SWFReader *read, u32 depth, u32 ID)
 
 	com = gf_sg_command_new(read->load->scene_graph, GF_SG_INDEXED_REPLACE);
 	sprintf(szDEF, "CLIP%d_DL", read->current_sprite_id);
-	com->node = gf_sg_find_node_by_name(read->load->scene_graph, szDEF);
+	gf_sg_command_set_node(com, gf_sg_find_node_by_name(read->load->scene_graph, szDEF));
 	gf_node_register(com->node, NULL);
 	f = gf_sg_command_field_new(com);
 	f->field_ptr = &f->new_node;
