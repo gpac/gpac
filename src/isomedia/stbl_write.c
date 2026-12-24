@@ -1211,11 +1211,14 @@ GF_Err stbl_RemoveDTS(GF_SampleTableBox *stbl, u32 sampleNumber, u32 nb_samples,
 		}
 
 		for (i=1; i<tot_samples; i++) {
-			if (i+1 == tot_samples) {
+			//purging the first samples does not change the duration of the last one, which may be longer than
+			//the one before (gap in the timeline of a fragmented file) and gives the start of the next fragment
+			u64 next_dts = (i+1 < tot_samples) ? DTSs[i+1] : curDTS;
+			if ((i+1 == tot_samples) && (nb_samples==1)) {
 				//and by default, our last sample has the same delta as the prev
 				stts->entries[j].sampleCount++;
 				sampNum ++;
-			} else if (DTSs[i+1] - DTSs[i] == stts->entries[j].sampleDelta) {
+			} else if (next_dts - DTSs[i] == stts->entries[j].sampleDelta) {
 				stts->entries[j].sampleCount += 1;
 				sampNum ++;
 			} else {
@@ -1227,8 +1230,9 @@ GF_Err stbl_RemoveDTS(GF_SampleTableBox *stbl, u32 sampleNumber, u32 nb_samples,
 				}
 				j++;
 				stts->entries[j].sampleCount = 1;
-				stts->entries[j].sampleDelta = (u32) (DTSs[i+1] - DTSs[i]);
-				gf_assert(stts->entries[j].sampleDelta || !DTSs[i+1]);
+				stts->entries[j].sampleDelta = (u32) (next_dts - DTSs[i]);
+				//only the last sample may have a null duration (unknown until the next fragment is merged)
+				gf_assert(stts->entries[j].sampleDelta || !next_dts || (i+1 == tot_samples));
 				sampNum ++;
 			}
 		}
