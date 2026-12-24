@@ -3,6 +3,10 @@
 #include <gpac/mpegts.h>
 #include <gpac/tools.h>
 
+Bool gf_m2ts_get_split_section_length(GF_M2TS_SectionFilter *sec, const u8 *data, u32 ptr_field);
+u32 gf_m2ts_get_pes_payload_size(const GF_M2TS_PESHeader *pesh, u32 data_size, u32 offset, u32 header_size);
+void gf_m2ts_get_adaptation_field(GF_M2TS_Demuxer *ts, GF_M2TS_AdaptationField *paf, u8 *data, u32 size, u32 pid);
+
 /* Tests for the AVS3 registration-descriptor handling in gf_m2ts_process_pmt:
    - a private-section ES (stream_type 0x05) carrying an AVSV descriptor must not
      dereference the NULL pes pointer nor copy the 10-byte descriptor unless the
@@ -92,6 +96,49 @@ static GF_M2TS_ES *run_pmt(u8 *buf, u8 stream_type, u32 fourcc, u32 payload_len,
 	assert_equal(gf_list_count(prog->streams), (u32) 2, "%u");
 	*out_ts = ts;
 	return (GF_M2TS_ES *) gf_list_get(prog->streams, 1);
+}
+
+unittest(m2ts_split_section_header_bounds)
+{
+	GF_M2TS_SectionFilter sec = {0};
+	const u8 data_after_one[] = { 0, 0xB0, 0x0D };
+	const u8 data_after_two[] = { 0, 0x0D };
+	char section[2] = { 0, 0xB0 };
+	sec.section = section;
+
+	sec.received = 1;
+	assert_false(gf_m2ts_get_split_section_length(&sec, data_after_one, 1));
+	assert_equal(sec.length, (u32) 0, "%u");
+	assert_true(gf_m2ts_get_split_section_length(&sec, data_after_one, 2));
+	assert_equal(sec.length, (u32) 16, "%u");
+
+	sec.length = 0;
+	sec.received = 2;
+	assert_false(gf_m2ts_get_split_section_length(&sec, data_after_two, 0));
+	assert_true(gf_m2ts_get_split_section_length(&sec, data_after_two, 1));
+	assert_equal(sec.length, (u32) 16, "%u");
+}
+
+unittest(m2ts_adaptation_descriptor_header_bounds)
+{
+	u8 adaptation[] = { 0x01, 2, 0, 0x99 };
+	GF_M2TS_AdaptationField field;
+	GF_M2TS_Demuxer *ts = gf_m2ts_demux_new();
+	assert_not_null(ts);
+	if (!ts) return;
+	memset(&field, 0, sizeof(field));
+	gf_m2ts_get_adaptation_field(ts, &field, adaptation, sizeof(adaptation), 16);
+	gf_m2ts_demux_del(ts);
+}
+
+unittest(m2ts_pes_payload_uses_declared_size)
+{
+	GF_M2TS_PESHeader pesh = {0};
+	pesh.pck_len = 21;
+	pesh.hdr_data_len = 5;
+	assert_equal(gf_m2ts_get_pes_payload_size(&pesh, 175, 14, 14), (u32) 13, "%u");
+	pesh.pck_len = 0;
+	assert_equal(gf_m2ts_get_pes_payload_size(&pesh, 175, 14, 14), (u32) 161, "%u");
 }
 
 /* section ES + full AVSV payload: no NULL-pes write, codec override reverted */

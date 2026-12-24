@@ -1229,7 +1229,7 @@ GF_Err gf_m4a_parse_config(GF_BitStream *bs, GF_M4ADecSpecInfo *cfg, Bool size_k
 			cfg->sbr_object_type = 32 + gf_bs_read_int_log(bs, 6, "audioObjectTypeExt");
 		audio_obj_type = cfg->sbr_object_type;
 		if (cfg->sbr_object_type==22) {
-			/*ext_chan_cfg = */gf_bs_read_int_log(bs, 4, "channel_configuration");
+			/*ext_chan_cfg = */gf_bs_read_int_log(bs, 4, "extension_channel_configuration");
 		}
 	}
 
@@ -1323,7 +1323,7 @@ GF_Err gf_m4a_parse_config(GF_BitStream *bs, GF_M4ADecSpecInfo *cfg, Bool size_k
 				}
 			}
 			else if (sync == 0x548) {
-				gf_bs_read_int_log(bs, 11, "syncExtensionType");
+				gf_bs_read_int_log(bs, 11, "syncExtensionTypePS");
 				cfg->has_ps = gf_bs_read_int_log(bs, 1, "hasParametricStereo");
 				if (cfg->has_ps)
 					cfg->nb_chan = 1;
@@ -1684,9 +1684,9 @@ static void decoder_model_info(AV1State *state, GF_BitStream *bs) {
 
 static void operating_parameters_info(GF_BitStream *bs, const u8 idx, const u8 buffer_delay_length_minus_1) {
 	const u8 n = buffer_delay_length_minus_1 + 1;
-	gf_bs_read_int_log(bs, n, "decoder_buffer_delay");
-	gf_bs_read_int_log(bs, n, "encoder_buffer_delay");
-	gf_bs_read_int_log(bs, 1, "low_delay_mode_flag");
+	gf_bs_read_int_log_idx(bs, n, "decoder_buffer_delay", idx);
+	gf_bs_read_int_log_idx(bs, n, "encoder_buffer_delay", idx);
+	gf_bs_read_int_log_idx(bs, 1, "low_delay_mode_flag", idx);
 }
 
 u64 av1_bit_position(GF_BitStream *bs)
@@ -2032,7 +2032,7 @@ static GF_Err vp9_color_config(GF_BitStream *bs, GF_VPConfig *vp9_cfg)
 		if (vp9_cfg->profile == 1 || vp9_cfg->profile == 3) {
 			u8 subsampling_x, subsampling_y, subsampling_xy_to_chroma_subsampling[2][2] = { {3, 0}, {2, 0} };
 			subsampling_x = gf_bs_read_int_log(bs, 1, "subsampling_x");
-			subsampling_y = gf_bs_read_int_log(bs, 1, "subsampling_x");
+			subsampling_y = gf_bs_read_int_log(bs, 1, "subsampling_y");
 			vp9_cfg->chroma_subsampling = subsampling_xy_to_chroma_subsampling[subsampling_x][subsampling_y];
 			Bool reserved_zero = gf_bs_read_int_log(bs, 1, "reserved_zero");
 			if (reserved_zero) {
@@ -2126,19 +2126,19 @@ static void vp9_loop_filter_params(GF_BitStream *bs)
 	}
 }
 
-static void vp9_delta_q(GF_BitStream *bs) {
-	Bool delta_coded = gf_bs_read_int_log(bs, 1, "delta_coded");
+static void vp9_delta_q(GF_BitStream *bs, const char *name_flag, const char *name) {
+	Bool delta_coded = gf_bs_read_int_log(bs, 1, name_flag);
 	if (delta_coded) {
-		gf_bs_read_int_log(bs, 4, "delta_q");
+		gf_bs_read_int_log(bs, 4, name);
 	}
 }
 
 static void vp9_quantization_params(GF_BitStream *bs)
 {
 	/*base_q_idx = */gf_bs_read_int_log(bs, 8, "base_q_idx");
-	vp9_delta_q(bs); // delta_q_y_dc
-	vp9_delta_q(bs); // delta_q_uv_dc
-	vp9_delta_q(bs); // delta_q_uv_ac
+	vp9_delta_q(bs, "delta_coded_y_dc", "delta_q_y_dc");
+	vp9_delta_q(bs, "delta_coded_uv_dc", "delta_q_uv_dc");
+	vp9_delta_q(bs, "delta_coded_uv_ac", "delta_q_uv_ac");
 }
 
 #define VP9_MAX_SEGMENTS 8
@@ -2149,11 +2149,11 @@ static const int segmentation_feature_signed[VP9_SEG_LVL_MAX] = { 1, 1, 0, 0 };
 #define VP9_MIN_TILE_WIDTH_B64 4
 #define VP9_MAX_TILE_WIDTH_B64 64
 
-static void vp9_read_prob(GF_BitStream *bs)
+static void vp9_read_prob(GF_BitStream *bs, const char *name_flag, const char *name, u32 idx)
 {
-	Bool prob_coded = gf_bs_read_int_log(bs, 1, "prob_coded");
+	Bool prob_coded = gf_bs_read_int_log_idx(bs, 1, name_flag, idx);
 	if (prob_coded) {
-		gf_bs_read_int_log(bs, 8, "prob");
+		gf_bs_read_int_log_idx(bs, 8, name, idx);
 	}
 }
 
@@ -2165,12 +2165,12 @@ static void vp9_segmentation_params(GF_BitStream *bs)
 		Bool segmentation_update_map = gf_bs_read_int_log(bs, 1, "segmentation_update_map");
 		if (segmentation_update_map) {
 			for (i = 0; i < 7; i++) {
-				vp9_read_prob(bs);
+				vp9_read_prob(bs, "tree_prob_coded", "tree_prob", i);
 			}
 			Bool segmentation_temporal_update = gf_bs_read_int_log(bs, 1, "segmentation_temporal_update");
 			for (i = 0; i < 3; i++) {
 				if (segmentation_temporal_update) {
-					vp9_read_prob(bs);
+					vp9_read_prob(bs, "pred_prob_coded", "pred_prob", i);
 				}
 			}
 		}
@@ -2181,13 +2181,13 @@ static void vp9_segmentation_params(GF_BitStream *bs)
 				int j;
 				for (j = 0; j < VP9_SEG_LVL_MAX; j++) {
 					/*feature_value = 0*/
-					Bool feature_enabled = gf_bs_read_int_log(bs, 1, "feature_enabled");
+					Bool feature_enabled = gf_bs_read_int_log_idx2(bs, 1, "feature_enabled", i, j);
 					/*FeatureEnabled[i][j] = feature_enabled*/
 					if (feature_enabled) {
 						int bits_to_read = segmentation_feature_bits[j];
-						/*feature_value =*/ gf_bs_read_int_log(bs, bits_to_read, "feature_value");
+						/*feature_value =*/ gf_bs_read_int_log_idx2(bs, bits_to_read, "feature_value", i, j);
 						if (segmentation_feature_signed[j] == 1) {
-							/*Bool feature_sign = */gf_bs_read_int_log(bs, 1, "feature_sign");
+							/*Bool feature_sign = */gf_bs_read_int_log_idx2(bs, 1, "feature_sign", i, j);
 							/*if (feature_sign == 1)
 								feature_value *= -1*/
 						}
@@ -2222,7 +2222,7 @@ static void vp9_tile_info(GF_BitStream *bs, int Sb64Cols)
 	int maxLog2TileCols = calc_max_log2_tile_cols(Sb64Cols);
 	int tile_cols_log2 = minLog2TileCols;
 	while (tile_cols_log2 < maxLog2TileCols) {
-		Bool increment_tile_cols_log2 = gf_bs_read_int_log(bs, 1, "increment_tile_cols_log2");
+		Bool increment_tile_cols_log2 = gf_bs_read_int_log_idx(bs, 1, "increment_tile_cols_log2", tile_cols_log2 - minLog2TileCols);
 		if (increment_tile_cols_log2)
 			tile_cols_log2++;
 		else
@@ -2241,7 +2241,7 @@ static void vp9_frame_size_with_refs(GF_BitStream *bs, u8 refresh_frame_flags, u
 	Bool found_ref;
 	int i;
 	for (i = 0; i < 3; i++) {
-		found_ref = gf_bs_read_int_log(bs, 1, "found_ref");
+		found_ref = gf_bs_read_int_log_idx(bs, 1, "found_ref", i);
 		if (found_ref) {
 			*FrameWidth  = RefFrameWidth [ref_frame_idx[i]];
 			*FrameHeight = RefFrameHeight[ref_frame_idx[i]];
@@ -2294,7 +2294,12 @@ GF_Err gf_vp9_parse_sample(GF_BitStream *bs, GF_VPConfig *vp9_cfg, Bool *key_fra
 
 	show_existing_frame = gf_bs_read_int_log(bs, 1, "show_existing_frame");
 	if (show_existing_frame == GF_TRUE) {
-		/*frame_to_show_map_idx = */gf_bs_read_int_log(bs, 3, "frame_to_show_map_idx");
+		u32 frame_to_show_map_idx = gf_bs_read_int_log(bs, 3, "frame_to_show_map_idx");
+		*FrameWidth = vp9_cfg->RefFrameWidth[frame_to_show_map_idx];
+		*FrameHeight = vp9_cfg->RefFrameHeight[frame_to_show_map_idx];
+		*renderWidth = *FrameWidth;
+		*renderHeight = *FrameHeight;
+		*key_frame = GF_FALSE;
 		return GF_OK;
 	}
 
@@ -6442,15 +6447,15 @@ static void avc_ref_pic_list_modification(GF_BitStream *bs, u32 slice_type, Bool
 		if (gf_bs_read_int_log(bs, 1, "ref_pic_list_modification_flag_l0")) {
 			u32 idx=0, modification_of_pic_nums_idc;
 			do {
-				modification_of_pic_nums_idc = gf_bs_read_ue_log_idx(bs, "modification_of_pic_nums_idc", idx);
+				modification_of_pic_nums_idc = gf_bs_read_ue_log_idx(bs, "modification_of_pic_nums_idc_l0", idx);
 				if (modification_of_pic_nums_idc == 0 || modification_of_pic_nums_idc == 1) {
-					gf_bs_read_ue_log_idx(bs, "abs_diff_pic_num_minus1", idx);
+					gf_bs_read_ue_log_idx(bs, "abs_diff_pic_num_minus1_l0", idx);
 				}
 				else if (modification_of_pic_nums_idc == 2) {
-					gf_bs_read_ue_log_idx(bs, "long_term_pic_num", idx);
+					gf_bs_read_ue_log_idx(bs, "long_term_pic_num_l0", idx);
 				}
 				else if (is_mvc && ((modification_of_pic_nums_idc == 4) || (modification_of_pic_nums_idc == 5))) {
-					gf_bs_read_ue_log_idx(bs, "abs_diff_view_idx_minus1", idx);
+					gf_bs_read_ue_log_idx(bs, "abs_diff_view_idx_minus1_l0", idx);
 				}
 				idx++;
 			} while ((modification_of_pic_nums_idc != 3) && gf_bs_available(bs));
@@ -6460,15 +6465,15 @@ static void avc_ref_pic_list_modification(GF_BitStream *bs, u32 slice_type, Bool
 		if (gf_bs_read_int_log(bs, 1, "ref_pic_list_modification_flag_l1")) {
 			u32 idx=0, modification_of_pic_nums_idc;
 			do {
-				modification_of_pic_nums_idc = gf_bs_read_ue_log_idx(bs, "modification_of_pic_nums_idc", idx);
+				modification_of_pic_nums_idc = gf_bs_read_ue_log_idx(bs, "modification_of_pic_nums_idc_l1", idx);
 				if (modification_of_pic_nums_idc == 0 || modification_of_pic_nums_idc == 1) {
-					gf_bs_read_ue_log_idx(bs, "abs_diff_pic_num_minus1", idx);
+					gf_bs_read_ue_log_idx(bs, "abs_diff_pic_num_minus1_l1", idx);
 				}
 				else if (modification_of_pic_nums_idc == 2) {
-					gf_bs_read_ue_log_idx(bs, "long_term_pic_num", idx);
+					gf_bs_read_ue_log_idx(bs, "long_term_pic_num_l1", idx);
 				}
 				else if (is_mvc && ((modification_of_pic_nums_idc == 4) || (modification_of_pic_nums_idc == 5))) {
-					gf_bs_read_ue_log_idx(bs, "abs_diff_view_idx_minus1", idx);
+					gf_bs_read_ue_log_idx(bs, "abs_diff_view_idx_minus1_l1", idx);
 				}
 				idx++;
 			} while ((modification_of_pic_nums_idc != 3) && gf_bs_available(bs));
@@ -11636,8 +11641,8 @@ u32 gf_opus_check_frame(GF_OpusConfig *ocfg, u8 *data, u32 data_length)
 	u32 block_size;
 
 	if (!data || !data_length) return 0;
-	if (!memcmp(data, "OpusHead", sizeof(char)*8)) return 0;
-	if (!memcmp(data, "OpusTags", sizeof(char)*8)) return 0;
+	if ((data_length >= 8) && !memcmp(data, "OpusHead", sizeof(char)*8)) return 0;
+	if ((data_length >= 8) && !memcmp(data, "OpusTags", sizeof(char)*8)) return 0;
 
 	/*consider the whole packet as Ogg packets and ISOBMFF samples for Opus are framed similarly*/
 	static const int OpusFrameDurIn48k[] = { 480, 960, 1920, 2880, 480, 960, 1920, 2880, 480, 960, 1920, 2880,
@@ -11653,6 +11658,7 @@ u32 gf_opus_check_frame(GF_OpusConfig *ocfg, u8 *data, u32 data_length)
 		block_size *= 2;
 	} else if (c == 3) {
 		/*unknown number of frames*/
+		if (data_length < 2) return 0;
 		int num_frames = data[1] & 0x3f;
 		block_size *= num_frames;
 	}
@@ -12535,6 +12541,7 @@ static s32 gf_vvc_read_sps_bs_internal(GF_BitStream *bs, VVCState *vvc, u8 layer
 		}
 		//coded even if nb_subpics<=1
 		sps->subpicid_len = gf_bs_read_ue_log(bs, "subpic_id_len_minus1") + 1;
+		if ((sps->subpicid_len > 16) || ((1U << sps->subpicid_len) < sps->nb_subpics)) VVC_SPS_BROKEN
 		sps->subpicid_mapping_explicit = gf_bs_read_int_log(bs, 1, "subpic_id_mapping_explicitly_signalled_flag");
 		if (sps->subpicid_mapping_explicit) {
 			sps->subpicid_mapping_present = gf_bs_read_int_log(bs, 1, "subpic_id_mapping_present_flag");
@@ -12552,8 +12559,10 @@ static s32 gf_vvc_read_sps_bs_internal(GF_BitStream *bs, VVCState *vvc, u8 layer
 	sps->entropy_coding_sync_enabled_flag = gf_bs_read_int_log(bs, 1, "entropy_coding_sync_enabled_flag");
 	sps->entry_point_offsets_present_flag = gf_bs_read_int_log(bs, 1, "entry_point_offsets_present_flag");
 	sps->log2_max_poc_lsb = 4 + gf_bs_read_int_log(bs, 4, "log2_max_poc_lsb_minus4");
-	if ((sps->poc_msb_cycle_flag = gf_bs_read_int_log(bs, 1, "poc_msb_cycle_flag")))
+	if ((sps->poc_msb_cycle_flag = gf_bs_read_int_log(bs, 1, "poc_msb_cycle_flag"))) {
 		sps->poc_msb_cycle_len = 1 + gf_bs_read_ue_log(bs, "poc_msb_cycle_len_minus1");
+		if (sps->poc_msb_cycle_len > 32 - sps->log2_max_poc_lsb) VVC_SPS_BROKEN
+	}
 
 	u8 sps_num_extra_ph_bits = 8 * gf_bs_read_int_log(bs, 2, "sps_num_extra_ph_bytes");
 	for (i=0; i<sps_num_extra_ph_bits; i++) {

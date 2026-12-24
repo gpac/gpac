@@ -178,20 +178,21 @@ static void qcpdmx_check_dur(GF_Filter *filter, GF_QCPDmxCtx *ctx)
 		/*get frame rate idx*/
 		if (ctx->vrat_rate_flag) {
 			idx = gf_fgetc(stream);
-			chunk_size-=1;
 			for (i=0; i<ctx->rate_table_count; i++) {
 				if (ctx->rate_table[i].rate_idx==idx) {
 					size = ctx->rate_table[i].pck_size;
 					break;
 				}
 			}
+			if (size >= data_chunk_size) break;
 			gf_fseek(stream, size, SEEK_CUR);
 			size++;
 		} else {
 			size = ctx->pck_size;
+			if (!size || (size > data_chunk_size)) break;
 			gf_fseek(stream, size, SEEK_CUR);
 		}
-		data_chunk_size-= size;
+		data_chunk_size -= size;
 
 		duration += ctx->block_size;
 		cur_dur += ctx->block_size;
@@ -391,6 +392,10 @@ static GF_Err qcpdmx_process_header(GF_Filter *filter, GF_QCPDmxCtx *ctx, char *
 	gf_bs_skip_bytes(bs, chunk_size);
 	if (has_pad) gf_bs_read_u8(bs);
 
+	if (!ctx->vrat_rate_flag && !ctx->pck_size) {
+		if (!file_bs) gf_bs_del(bs);
+		return GF_NON_COMPLIANT_BITSTREAM;
+	}
 	if (file_bs) return GF_OK;
 
 	gf_bs_del(bs);

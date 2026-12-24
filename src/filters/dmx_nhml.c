@@ -725,7 +725,7 @@ static GF_Err nhmldmx_config_output(GF_Filter *filter, GF_NHMLDmxCtx *ctx, GF_XM
 			else if (!stricmp(att->value, "deflate"))
 				ctx->compress_type = 1;
 		} else if (!stricmp(att->name, "auxiliaryMimeTypes")) {
-			auxiliary_mime_types = gf_strdup(att->name);
+			auxiliary_mime_types = gf_strdup(att->value);
 		}
 #ifndef GPAC_DISABLE_ZLIB
 		else if (!stricmp(att->name, "gzipDictionary")) {
@@ -815,9 +815,6 @@ static GF_Err nhmldmx_config_output(GF_Filter *filter, GF_NHMLDmxCtx *ctx, GF_XM
 	}
 	if (sample_rate && !ctx->timescale) {
 		ctx->timescale = sample_rate;
-	}
-	if (!bits_per_sample) {
-		bits_per_sample = 16;
 	}
 
 	if (ctx->is_dims || (codec_tag==GF_ISOM_SUBTYPE_3GP_DIMS)) {
@@ -926,7 +923,7 @@ static GF_Err nhmldmx_config_output(GF_Filter *filter, GF_NHMLDmxCtx *ctx, GF_XM
 	if (height) gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_HEIGHT, &PROP_UINT(height) );
 
 	if (par_den) gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_SAR, &PROP_FRAC_INT(par_num, par_den) );
-	switch (bits_per_sample) {
+	if ((streamType==GF_STREAM_AUDIO) || (mtype==GF_ISOM_MEDIA_AUDIO)) switch (bits_per_sample ? bits_per_sample : 16) {
 	case 8:
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_AUDIO_FORMAT, &PROP_UINT(GF_AUDIO_FMT_U8) );
 		break;

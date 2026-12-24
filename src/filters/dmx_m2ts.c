@@ -905,14 +905,18 @@ static void m2tsdmx_send_packet(GF_M2TSDmxCtx *ctx, GF_M2TS_PES_PCK *pck)
 		u32 start, next, sc_size, sc_size2, sc_size3, hdr_len=0;
 
 		start = next = gf_media_nalu_next_start_code(ptr, len, &sc_size);
-		if ((next<len) && (ptr[next+sc_size]==0x0F)) {
-			u32 ephdr = gf_media_nalu_next_start_code (ptr+next+sc_size, len-next-sc_size, &sc_size2);
-			if ((ephdr + next + sc_size < len) && (ptr[next+sc_size+ephdr+sc_size2]==0x0E)) {
-				u32 end = gf_media_nalu_next_start_code (ptr+next+sc_size+ephdr+sc_size2, len-next-sc_size-ephdr-sc_size2, &sc_size3);
-				if (end + ephdr + next + sc_size + sc_size2 < len)
-					hdr_len = end + ephdr + sc_size2 + next + sc_size;
-			} else if ((ephdr + next + sc_size < len) && (ptr[next+sc_size+ephdr+sc_size2]==0x0D)) {
-				hdr_len = ephdr + next + sc_size;
+		if ((next < len) && (sc_size < len-next) && (ptr[next+sc_size]==0x0F)) {
+			u32 first_end = next + sc_size;
+			u32 ephdr = gf_media_nalu_next_start_code(ptr+first_end, len-first_end, &sc_size2);
+			if ((ephdr < len-first_end) && (sc_size2 < len-first_end-ephdr)) {
+				u32 second_end = first_end + ephdr + sc_size2;
+				if (ptr[second_end]==0x0E) {
+					u32 end = gf_media_nalu_next_start_code(ptr+second_end, len-second_end, &sc_size3);
+					if (end < len-second_end)
+						hdr_len = second_end + end;
+				} else if (ptr[second_end]==0x0D) {
+					hdr_len = first_end + ephdr;
+				}
 			}
 		}
 		if (hdr_len) {

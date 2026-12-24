@@ -495,6 +495,19 @@ Bool Media_IsSampleSyncShadow(GF_ShadowSyncBox *stsh, u32 sampleNumber)
 	return 0;
 }
 
+Bool gf_isom_sample_range_is_available(u64 offset, u32 data_size, u64 file_size, u64 *missing)
+{
+	u64 end_offset;
+	if (offset > GF_UINT64_MAX - data_size) {
+		if (missing) *missing = data_size;
+		return GF_FALSE;
+	}
+	end_offset = offset + data_size;
+	if (end_offset <= file_size) return GF_TRUE;
+	if (missing) *missing = end_offset - file_size;
+	return GF_FALSE;
+}
+
 GF_Err Media_GetSample(GF_MediaBox *mdia, u32 sampleNumber, GF_ISOSample **samp, u32 *sIDX, Bool no_data, u64 *out_offset, Bool ext_realloc)
 {
 	GF_Err e;
@@ -647,7 +660,16 @@ GF_Err Media_GetSample(GF_MediaBox *mdia, u32 sampleNumber, GF_ISOSample **samp,
 			(*samp)->alloc_size = 0;
 
 
-		size_t size_to_alloc = data_size + mdia->mediaTrack->padding_bytes;
+		//check the sample range before allocating from its declared size
+		new_size = gf_bs_get_size(mdia->information->dataHandler->bs);
+		if (!gf_isom_sample_range_is_available(offset, data_size, new_size, &mdia->BytesMissing)) {
+			//always refresh the size to avoid wrong info on http/ftp
+			new_size = gf_bs_get_refreshed_size(mdia->information->dataHandler->bs);
+			if (!gf_isom_sample_range_is_available(offset, data_size, new_size, &mdia->BytesMissing))
+				return GF_ISOM_INCOMPLETE_FILE;
+		}
+
+		size_t size_to_alloc = (size_t) data_size + mdia->mediaTrack->padding_bytes;
 		if (!size_to_alloc)
 			return GF_IO_ERR;
 
@@ -666,16 +688,6 @@ GF_Err Media_GetSample(GF_MediaBox *mdia, u32 sampleNumber, GF_ISOSample **samp,
 		if (mdia->mediaTrack->padding_bytes)
 			memset((*samp)->data + data_size, 0, sizeof(char) * mdia->mediaTrack->padding_bytes);
 
-		//check if we can get the sample (make sure we have enougth data...)
-		new_size = gf_bs_get_size(mdia->information->dataHandler->bs);
-		if (offset + data_size > new_size) {
-			//always refresh the size to avoid wrong info on http/ftp
-			new_size = gf_bs_get_refreshed_size(mdia->information->dataHandler->bs);
-			if (offset + data_size > new_size) {
-				mdia->BytesMissing = offset + data_size - new_size;
-				return GF_ISOM_INCOMPLETE_FILE;
-			}
-		}
 		bytesRead = gf_isom_datamap_get_data(mdia->information->dataHandler, (*samp)->data, (*samp)->dataLength, offset, &range_status);
 		//if bytesRead != sampleSize, we have an IO err
 		if (bytesRead < data_size) {

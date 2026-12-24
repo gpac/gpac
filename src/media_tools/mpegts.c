@@ -625,6 +625,17 @@ static u32 gf_m2ts_get_section_length(char byte0, char byte1, char byte2)
 	return length;
 }
 
+Bool gf_m2ts_get_split_section_length(GF_M2TS_SectionFilter *sec, const u8 *data, u32 ptr_field)
+{
+	if ((sec->received == 1) && (ptr_field >= 2))
+		sec->length = gf_m2ts_get_section_length(sec->section[0], data[1], data[2]);
+	else if ((sec->received == 2) && ptr_field)
+		sec->length = gf_m2ts_get_section_length(sec->section[0], sec->section[1], data[1]);
+	else
+		return GF_FALSE;
+	return GF_TRUE;
+}
+
 static void gf_m2ts_gather_section(GF_M2TS_Demuxer *ts, GF_M2TS_SectionFilter *sec, GF_M2TS_SECTION_ES *ses, GF_M2TS_Header *hdr, unsigned char *data, u32 data_size)
 {
 	u32 payload_size = data_size;
@@ -650,11 +661,10 @@ static void gf_m2ts_gather_section(GF_M2TS_Demuxer *ts, GF_M2TS_SectionFilter *s
 		/*end of previous section*/
 		if (!sec->length && sec->received) {
 			/* the length of the section could not be determined from the previous TS packet because we had only 1 or 2 bytes */
-			if (sec->received == 1)
-				sec->length = gf_m2ts_get_section_length(sec->section[0], data[1], data[2]);
-			else /* (sec->received == 2)  */
-				sec->length = gf_m2ts_get_section_length(sec->section[0], sec->section[1], data[1]);
-			sec->section = (char*)gf_realloc(sec->section, sizeof(char)*sec->length);
+			if (!gf_m2ts_get_split_section_length(sec, data, ptr_field))
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MPEG-2 TS] Invalid pointer field (@ptr_field=%d) for split section header (%d bytes received)\n", ptr_field, sec->received) );
+			if (sec->length)
+				sec->section = (char*)gf_realloc(sec->section, sizeof(char)*sec->length);
 		}
 
 		if (sec->length && (sec->received < sec->length) && (data_size >= (u32) (1 + sec->length - sec->received))) {
@@ -2178,6 +2188,18 @@ static void gf_m2ts_store_temi(GF_M2TS_Demuxer *ts, GF_M2TS_PES *pes)
 	pes->temi_pending = GF_TRUE;
 }
 
+u32 gf_m2ts_get_pes_payload_size(const GF_M2TS_PESHeader *pesh, u32 data_size, u32 offset, u32 header_size)
+{
+	u32 payload_size = data_size - offset;
+	if (pesh->pck_len >= 3 + pesh->hdr_data_len) {
+		u32 declared_size = pesh->pck_len - 3 - pesh->hdr_data_len;
+		u32 previous_size = header_size - offset;
+		if ((declared_size <= 0xFFFFFFFF - previous_size) && (declared_size + previous_size < payload_size))
+			payload_size = declared_size + previous_size;
+	}
+	return payload_size;
+}
+
 void gf_m2ts_flush_pes(GF_M2TS_Demuxer *ts, GF_M2TS_PES *pes, u32 force_flush_type)
 {
 	GF_M2TS_PESHeader pesh;
@@ -2330,7 +2352,8 @@ void gf_m2ts_flush_pes(GF_M2TS_Demuxer *ts, GF_M2TS_PES *pes, u32 force_flush_ty
 			}
 
 			if (!ts->seek_mode && pes->pck_data_len > offset) {
-				remain = pes->reframe(ts, pes, same_pts, pes->pck_data+offset, pes->pck_data_len-offset, &pesh);
+				u32 payload_size = gf_m2ts_get_pes_payload_size(&pesh, pes->pck_data_len, offset, len);
+				remain = pes->reframe(ts, pes, same_pts, pes->pck_data+offset, payload_size, &pesh);
 			}
 
 			//CLEANUP alloc stuff
@@ -2468,7 +2491,7 @@ void gf_m2ts_flush_all(GF_M2TS_Demuxer *ts, Bool no_force_flush)
 }
 
 
-static void gf_m2ts_get_adaptation_field(GF_M2TS_Demuxer *ts, GF_M2TS_AdaptationField *paf, u8 *data, u32 size, u32 pid)
+void gf_m2ts_get_adaptation_field(GF_M2TS_Demuxer *ts, GF_M2TS_AdaptationField *paf, u8 *data, u32 size, u32 pid)
 {
 	unsigned char *af_extension;
 	paf->discontinuity_indicator = (data[0] & 0x80) ? 1 : 0;
@@ -2549,7 +2572,7 @@ static void gf_m2ts_get_adaptation_field(GF_M2TS_Demuxer *ts, GF_M2TS_Adaptation
 				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MPEG-2 TS] PID %d: Bad Adaptation Extension found\n", pid));
 				return;
 			}
-			while (afext_bytes) {
+			while (afext_bytes >= 2) {
 				GF_BitStream *bs;
 				char *desc;
 				u8 desc_tag = af_extension[0];
@@ -2631,6 +2654,8 @@ static void gf_m2ts_get_adaptation_field(GF_M2TS_Demuxer *ts, GF_M2TS_Adaptation
 				af_extension += 2+desc_len;
 				afext_bytes -= 2+desc_len;
 			}
+			if (afext_bytes)
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[MPEG-2 TS] PID %d: Incomplete adaptation descriptor header\n", pid));
 
 		}
 	}
