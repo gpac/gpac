@@ -638,6 +638,10 @@ static void dump_t35(FILE *dump, GF_BitStream *bs, u32 sei_size)
 
 static void dump_unregistered_sei(FILE *dump, GF_BitStream *bs, u32 sei_size)
 {
+	if (sei_size < 16) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("Unregistered SEI is too short for its UUID\n"));
+		return;
+	}
 	/* original timecode unregistered SEI UUID */
 	bin128 tmcd_uuid = {
 		0x42, 0x45, 0x3a, 0x42, 0x3b, 0xaa, 0xa6, 0xf1,

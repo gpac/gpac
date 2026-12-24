@@ -68,3 +68,15 @@ unittest(inspect_cdata_end_marker)
 	assert_equal_str(output, "<![CDATA[a]]]]><![CDATA[>b]]>\n");
 	fclose(stream);
 }
+
+unittest(inspect_short_unregistered_sei)
+{
+	const u8 data[] = { 0 };
+	GF_BitStream *bs = gf_bs_new(data, sizeof(data), GF_BITSTREAM_READ);
+	FILE *dump = tmpfile();
+	assert_not_null(bs);
+	assert_not_null(dump);
+	if (bs && dump) dump_unregistered_sei(dump, bs, 1);
+	if (dump) fclose(dump);
+	if (bs) gf_bs_del(bs);
+}
