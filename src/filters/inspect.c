@@ -3284,9 +3284,9 @@ u32 gf_m4v_parser_get_obj_type(GF_M4VParser *m4v);
 static const char *get_frame_type_name(u32 ftype)
 {
 	switch (ftype) {
-	case 2: return "B";
-	case 1: return "P";
-	case 0: return "I";
+	case 3: return "B";
+	case 2: return "P";
+	case 1: return "I";
 	default: return "unknown";
 	}
 }

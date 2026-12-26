@@ -174,6 +174,35 @@ unittest(vvc_content_light_level_sei)
 	CHECK_INSPECT("ut-clli.vvc", vvc, "ContentLightLevel=", NULL);
 }
 
+unittest(prores_frame_rate_and_size)
+{
+	static const u8 frame[] = {
+		0x00,0x00,0x00,0x1c,0x69,0x63,0x70,0x66,0x00,0x14,0x00,0x00,0x12,0x34,0x56,0x78,
+		0x00,0x40,0x00,0x40,0x80,0x13,0x01,0x12,0x01,0x00,0x00,0x00
+	};
+	u8 data[2*sizeof(frame)];
+	memcpy(data, frame, sizeof(frame));
+	memcpy(data+sizeof(frame), frame, sizeof(frame));
+	CHECK_INSPECT("ut-fps.prores", data, "FPS=\"25\"", NULL);
+	//no frame can be extracted if the size is 0
+	data[3] = 0;
+	data[sizeof(frame)+3] = 0;
+	CHECK_INSPECT("ut-size.prores", data, NULL, "<Packet ");
+}
+
+unittest(mpeg2_picture_types)
+{
+	static const u8 mpeg2[] = {
+		0x00,0x00,0x01,0xb3,0x01,0x00,0x10,0x13,0xff,0xff,0xe0,0x18,
+		0x00,0x00,0x01,0xb5,0x14,0x8a,0x00,0x01,0x00,0x00,
+		0x00,0x00,0x01,0x00,0x00,0x0f,0xff,0xf8,0x00,0x00,0x01,0x01,0x13,0x00,0x00,
+		0x00,0x00,0x01,0x00,0x00,0x97,0xff,0xfb,0x80,0x00,0x00,0x01,0x01,0x13,0x00,0x00,
+		0x00,0x00,0x01,0x00,0x00,0x5f,0xff,0xfb,0xb8,0x00,0x00,0x01,0x01,0x13,0x00,0x00,
+		0x00,0x00,0x01,0xb7
+	};
+	CHECK_INSPECT("ut-types.m2v", mpeg2, "frameType=\"I\"", "frameType=\"unknown\"");
+}
+
 #else
 unittest_disabled(av1_operating_parameters_size, "AV parsers disabled")
 unittest_disabled(av1_metadata_invalid_size, "AV parsers disabled")
@@ -182,4 +211,15 @@ unittest_disabled(avc_pic_timing_time_offset, "AV parsers disabled")
 unittest_disabled(hevc_invalid_poc_lsb_size, "AV parsers disabled")
 unittest_disabled(vvc_layered_codec_id, "AV parsers disabled")
 unittest_disabled(vvc_content_light_level_sei, "AV parsers disabled")
+unittest_disabled(prores_frame_rate_and_size, "AV parsers disabled")
+unittest_disabled(mpeg2_picture_types, "AV parsers disabled")
 #endif //GPAC_DISABLE_AV_PARSERS
+
+unittest(y4m_negative_size)
+{
+	u8 data[47 + 96];
+	const char *header = "YUV4MPEG2 W-1 H64 F25:1 Ip C420mpeg2 \nFRAME\n";
+	memset(data, 0x80, sizeof(data));
+	memcpy(data, header, strlen(header));
+	CHECK_INSPECT("ut-size.y4m", data, NULL, "<Packet ");
+}

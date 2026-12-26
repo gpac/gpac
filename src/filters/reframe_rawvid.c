@@ -240,6 +240,15 @@ static Bool rawvidreframe_process_event(GF_Filter *filter, const GF_FilterEvent 
 	return GF_FALSE;
 }
 
+//stop processing after an invalid header, the packet would be parsed again otherwise
+static GF_Err rawvidreframe_abort(GF_RawVidReframeCtx *ctx, GF_Err e)
+{
+	ctx->done = GF_TRUE;
+	gf_filter_pid_set_eos(ctx->opid);
+	gf_filter_pid_set_discard(ctx->ipid, GF_TRUE);
+	return e;
+}
+
 GF_Err rawvidreframe_process(GF_Filter *filter)
 {
 	GF_RawVidReframeCtx *ctx = gf_filter_get_udta(filter);
@@ -310,7 +319,7 @@ GF_Err rawvidreframe_process(GF_Filter *filter)
 					else {
 						GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[RawVidReframe] Unsupported pixel format %s\n", data+1));
 						sep[0] = sep_val;
-						return GF_NOT_SUPPORTED;
+						return rawvidreframe_abort(ctx, GF_NOT_SUPPORTED);
 					}
 				}
 				else if (data[0] == 'I') {
@@ -320,7 +329,7 @@ GF_Err rawvidreframe_process(GF_Filter *filter)
 					else {
 						GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[RawVidReframe] Unsupported interlace mode %s\n", data+1));
 						sep[0] = sep_val;
-						return GF_NOT_SUPPORTED;
+						return rawvidreframe_abort(ctx, GF_NOT_SUPPORTED);
 					}
 				}
 				else if (data[0] == 'X') {
@@ -340,6 +349,10 @@ GF_Err rawvidreframe_process(GF_Filter *filter)
 			data++;
 			pck_size--;
 			if (is_seq_header) {
+				if ((ctx->size.x<=0) || (ctx->size.y<=0)) {
+					GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[RawVidReframe] Invalid video frame size %dx%d\n", ctx->size.x, ctx->size.y));
+					return rawvidreframe_abort(ctx, GF_NON_COMPLIANT_BITSTREAM);
+				}
 				//send configure
 				gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_WIDTH, &PROP_UINT(ctx->size.x));
 				gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_HEIGHT, &PROP_UINT(ctx->size.y));

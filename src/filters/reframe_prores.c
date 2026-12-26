@@ -168,7 +168,8 @@ static void proresdmx_check_dur(GF_Filter *filter, GF_ProResDmxCtx *ctx)
 		u32 fsize = gf_bs_read_u32(bs);
 		u32 fmark = gf_bs_read_u32(bs);
 		gf_bs_seek(bs, frame_start + fsize);
-		if (fmark != GF_4CC('i','c','p','f'))
+		//frame size includes size and identifier
+		if ((fmark != GF_4CC('i','c','p','f')) || (fsize<8))
 			break;
 
 		duration += ctx->cur_fps.den;
@@ -330,7 +331,7 @@ static void proresdmx_check_pid(GF_Filter *filter, GF_ProResDmxCtx *ctx, GF_ProR
 	switch (finfo->framerate_code) {
 	case 1: fps.num = 24000; fps.den = 1001; break;
 	case 2: fps.num = 24; fps.den = 1; break;
-	case 3: fps.num = 24; fps.den = 1; break;
+	case 3: fps.num = 25; fps.den = 1; break;
 	case 4: fps.num = 30000; fps.den = 1001; break;
 	case 5: fps.num = 30; fps.den = 1; break;
 	case 6: fps.num = 50; fps.den = 1; break;

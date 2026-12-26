@@ -4707,6 +4707,12 @@ GF_Err gf_media_prores_parse_bs(GF_BitStream *bs, GF_ProResFrameInfo *prores_fra
 		gf_bs_seek(bs, start);
 		return GF_NON_COMPLIANT_BITSTREAM;
 	}
+	//frame size includes size, identifier and frame header
+	if (prores_frame->frame_size < 8 + (u32) prores_frame->frame_hdr_size) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[ProRes] Invalid frame size %u\n", prores_frame->frame_size));
+		gf_bs_seek(bs, start);
+		return GF_NON_COMPLIANT_BITSTREAM;
+	}
 	prores_frame->nb_pic = ((prores_frame->interlaced_mode==1) || (prores_frame->interlaced_mode==2)) ? 2 : 1;
 	gf_bs_seek(bs, start);
 
