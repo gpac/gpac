@@ -547,6 +547,9 @@ GF_Err mhas_dmx_process(GF_Filter *filter)
 		if ( (u32)(hdr_start-start)+3 <= remain  && (hdr_start[1]==0x01) && (hdr_start[2]==0xA5)) {
 			GF_LOG(GF_LOG_DEBUG, GF_LOG_MEDIA, ("[MHASDmx] Sync found !\n"));
 			ctx->nosync = GF_FALSE;
+			//skip bytes before sync
+			remain -= (u32) (hdr_start-start);
+			start = hdr_start;
 			break;
 		}
 		GF_LOG(GF_LOG_DEBUG, GF_LOG_MEDIA, ("[MHASDmx] not sync, skipping byte\n"));
@@ -640,7 +643,8 @@ GF_Err mhas_dmx_process(GF_Filter *filter)
 				numSpeakers = (s32) gf_mpegh_escaped_value(ctx->bs, 5, 8, 16) + 1;
 				//TODO ...
 			}
-			if (sr) {
+			//ignore config if larger than the packet
+			if (sr && (gf_bs_get_position(ctx->bs) <= (u64) pay_start + mhas_size)) {
 				mhas_dmx_check_pid(filter, ctx, pl, sr, frame_len, CICPspeakerLayoutIdx, numSpeakers, start + pay_start, (u32) mhas_size);
 
 				has_cfg = GF_TRUE;
@@ -675,8 +679,14 @@ GF_Err mhas_dmx_process(GF_Filter *filter)
 
 		gf_bs_align(ctx->bs);
 		parse_end = (u32) gf_bs_get_position(ctx->bs) - pay_start;
-		//remaining of packet payload
-		gf_bs_skip_bytes(ctx->bs, mhas_size - parse_end);
+		if (parse_end > mhas_size) {
+			GF_LOG(GF_LOG_WARNING, GF_LOG_MEDIA, ("[MHASDmx] MHAS packet type %d is larger than its size %u, ignoring packet\n", mhas_type, mhas_size));
+			if (mhas_type==17) nb_trunc_samples = 0;
+			//the complete packet is in the buffer
+			ctx->buffer_too_small = GF_FALSE;
+		}
+		//go to end of packet payload
+		gf_bs_seek(ctx->bs, (u64) pay_start + mhas_size);
 
 		GF_LOG(GF_LOG_DEBUG, GF_LOG_MEDIA, ("[MHASDmx] MHAS Packet type %d %s label "LLU" size "LLU"\n", mhas_type, mhas_pck_name(mhas_type), mhas_label, mhas_size));
 
@@ -851,7 +861,7 @@ static const char *mhas_dmx_probe_data(const u8 *data, u32 size, GF_FilterProbeS
 		u32 remain = size - (u32) (sync_start-data);
 		if (remain<2) return NULL;
 		if ((sync_start[1]== 0x01) && (sync_start[2]==0xA5)) {
-			sync_pos = pos;
+			sync_pos = (s32) (sync_start - data);
 			break;
 		}
 		ptr = sync_start+1;

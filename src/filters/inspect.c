@@ -2147,10 +2147,9 @@ static void gf_inspect_dump_mhas(FILE *dump, u8 *ptr, u64 frame_size, Bool dump_
 			break;
 		}
 		gf_bs_align(bs);
-		pos = gf_bs_get_position(bs) - pos;
-		if (pos < size)
-			gf_bs_skip_bytes(bs, size - pos);
-
+		//go to end of packet, even if more than the packet size was parsed
+		if (size > frame_size - pos) break;
+		gf_bs_seek(bs, pos + size);
 	}
 	inspect_printf(dump, "   </MHASFrame>\n");
 }

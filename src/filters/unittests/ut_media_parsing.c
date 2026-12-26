@@ -262,6 +262,23 @@ unittest(amr_toc_and_duration)
 	CHECK_INSPECT("ut-dur.amr", data, "Duration=\"1600/8000\"", NULL);
 }
 
+unittest(mhas_sync_and_packet_size)
+{
+	static const u8 prefixed[] = {
+		'X','Y','Z',0xc0,0x01,0xa5,0x20,0x04,0x00,0x00,0x00,0x00,0x40,0x01,0x80
+	};
+	//config packet with a single byte
+	static const u8 config[] = { 0xc0,0x01,0xa5,0x20,0x01,0x00,0x40,0x01,0x80 };
+	//buffer info packet with a single byte but announcing 2 more, followed by a frame
+	static const u8 buffer_info[] = {
+		0xc0,0x01,0xa5,0x20,0x04,0x00,0x00,0x00,0x00,0x40,0x01,0x80,0xe0,0xe0,0x01,0x80,
+		0x40,0x01,0x80
+	};
+	CHECK_INSPECT("ut-prefix.mhas", prefixed, "<Packet number=\"1\"", NULL);
+	CHECK_INSPECT("ut-config.mhas", config, NULL, "<Packet number=\"1\"");
+	CHECK_INSPECT("ut-info.mhas", buffer_info, "type=\"buffer_info\"", "type=\"filler\"");
+}
+
 #ifndef GPAC_DISABLE_OGG
 
 unittest(theora_frame_rate_and_duration)
@@ -305,6 +322,7 @@ unittest_disabled(mpeg2_picture_types, "AV parsers disabled")
 unittest_disabled(flac_sample_rate, "AV parsers disabled")
 unittest_disabled(mp3_id3_text_frames, "AV parsers disabled")
 unittest_disabled(amr_toc_and_duration, "AV parsers disabled")
+unittest_disabled(mhas_sync_and_packet_size, "AV parsers disabled")
 unittest_disabled(theora_frame_rate_and_duration, "AV parsers disabled")
 #endif //GPAC_DISABLE_AV_PARSERS
 

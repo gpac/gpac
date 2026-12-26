@@ -11480,6 +11480,7 @@ Bool gf_vorbis_parse_header(GF_VorbisParser *vp, u8 *data, u32 data_len)
 			u32 *parts, *class_dims, count, rangebits;
 			u32 max_class = 0;
 			nb_part = oggpack_read(&opb, 5);
+			if (nb_part==(u32) -1) return GF_FALSE;
 			parts = (u32*)gf_malloc(sizeof(u32) * nb_part);
 			for (j = 0; j < nb_part; j++) {
 				parts[j] = oggpack_read(&opb, 4);
@@ -17498,9 +17499,9 @@ static Bool gf_ac4_dialog_enhancement_info(GF_BitStream *bs, GF_AC4SubStream *su
 
 static Bool gf_ac4_emdf_payloads_substream(GF_BitStream *bs, GF_AC4SubStream *substream)
 {
-	u32 emdf_payload_id, emdf_payload_size, remaining_bits, i;
+	u32 emdf_payload_id, emdf_payload_size, i;
 	u8 b_smpoffst = 0, b_payload_frame_aligned = 0;
-	u64 pos;
+	u64 pos, remaining_bits, nb_read;
 
 	emdf_payload_id = gf_bs_read_int_log(bs, 5, "emdf_payload_id");
 	while (gf_bs_available(bs) && emdf_payload_id != 0) {
@@ -17537,8 +17538,8 @@ static Bool gf_ac4_emdf_payloads_substream(GF_BitStream *bs, GF_AC4SubStream *su
 		}
 
 		emdf_payload_size = gf_ac4_variable_bits(bs, 8);
-		if (gf_bs_available(bs) < emdf_payload_size * 8) {
-			// not enough bits for the payload, skip the rest of the payloads
+		if (gf_bs_available(bs) < emdf_payload_size) {
+			// not enough bytes for the payload, skip the rest of the payloads
 			break;
 		}
 
@@ -17553,7 +17554,13 @@ static Bool gf_ac4_emdf_payloads_substream(GF_BitStream *bs, GF_AC4SubStream *su
 				break;
 		}
 
-		remaining_bits = emdf_payload_size * 8 - (gf_bs_get_bit_offset(bs) - pos);
+		nb_read = gf_bs_get_bit_offset(bs) - pos;
+		remaining_bits = (u64) emdf_payload_size * 8;
+		if (nb_read > remaining_bits) {
+			GF_LOG(GF_LOG_WARNING, GF_LOG_CODING, ("[AC4] EMDF payload %u is larger than its size, skipping remaining payloads\n", emdf_payload_id));
+			break;
+		}
+		remaining_bits -= nb_read;
 		gf_bs_read_int(bs, remaining_bits % 8); // skip remaining bits in the current byte
 		for (i = 0; i < remaining_bits / 8; i++) {
 			gf_bs_read_int(bs, 8);
@@ -18110,6 +18117,10 @@ static Bool gf_ac4_raw_frame(GF_BitStream *bs, GF_AC4Config* hdr, Bool full_pars
 				break;
 			}
 		}
+
+		// only use what was parsed, the announced number may be anything
+		n_presentations = gf_list_count(hdr_p_list);
+		stream->n_presentations = n_presentations;
 
 		// calloc the space for GF_LIST<GF_AC4SubStreamGroupV1>
 		parsed_substream_groups = gf_list_new();
