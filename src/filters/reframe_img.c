@@ -381,6 +381,7 @@ GF_Err img_process(GF_Filter *filter)
 
 static const char * img_probe_data(const u8 *data, u32 size, GF_FilterProbeScore *score)
 {
+	if (size<3) return NULL;
 	/*JPEG*/
 	if ((data[0]==0xFF) && (data[1]==0xD8) && (data[2]==0xFF)) {
 		*score = GF_FPROBE_SUPPORTED;

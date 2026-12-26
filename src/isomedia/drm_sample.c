@@ -712,6 +712,7 @@ Bool gf_isom_is_cenc_media(GF_ISOFile *the_file, u32 trackNumber, u32 sampleDesc
 		case GF_ISOM_CBC_SCHEME:
 		case GF_ISOM_CENS_SCHEME:
 		case GF_ISOM_CBCS_SCHEME:
+		case GF_ISOM_PIFF_SCHEME:
 		case GF_ISOM_SVE1_SCHEME:
 		case GF_HLS_SAMPLE_AES_SCHEME:
 			return GF_TRUE;

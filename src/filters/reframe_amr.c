@@ -185,6 +185,8 @@ static void amrdmx_check_dur(GF_Filter *filter, GF_AMRDmxCtx *ctx)
 		u64 pos;
 		u8 toc, ft;
 		toc = gf_fgetc(stream);
+		//end of file is only detected once reading past the last frame
+		if (gf_feof(stream)) break;
 
 		switch (ctx->codecid) {
 		case GF_CODECID_AMR:
@@ -459,7 +461,8 @@ GF_Err amrdmx_process(GF_Filter *filter)
 		u32 size=0, i;
 
 		toc = start[0];
-		if (!toc) {
+		//0 is a valid TOC for AMR and AMR-WB (lowest rate, quality bit not set)
+		if (!toc && (ctx->codecid != GF_CODECID_AMR) && (ctx->codecid != GF_CODECID_AMR_WB)) {
 			GF_LOG(GF_LOG_INFO, GF_LOG_MEDIA, ("[AMRDmx] Could not find TOC word in packet, dropping\n"));
 			break;
 		}

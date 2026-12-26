@@ -222,7 +222,7 @@ static void isor_update_cenc_info(ISOMChannel *ch, Bool for_item)
 		We therefore temporary force the key info type to single key if v0 SAI CENC are used
 		Note that this is thread safe as this filter is the only one using the opened file
 		*/
-		if (aux_info_param==0) {
+		if (key_info && (aux_info_param==0)) {
 			item_mkey = key_info[0];
 		}
 	} else {

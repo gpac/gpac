@@ -275,6 +275,8 @@ int MPEG12_ParseSeqHdr(unsigned char *pbuffer, u32 buflen, s32 *have_mpeg2, u32 
 		        pbuffer[3];
 
 		if (scode == MPEG12_SEQUENCE_START_CODE) {
+			//start code and 7 bytes of header, 6 bytes were removed from the buffer size
+			if (ix + 11 > buflen + 6) return found;
 			pbuffer += sizeof(u32);
 			*width = (pbuffer[0]);
 			*width <<= 4;
@@ -322,6 +324,8 @@ int MPEG12_ParseSeqHdr(unsigned char *pbuffer, u32 buflen, s32 *have_mpeg2, u32 
 			found = 0;
 		} else if (found == 0) {
 			if (scode == MPEG12_EXT_START_CODE) {
+				//start code and 4 bytes of extension
+				if (ix + 8 > buflen + 6) return found;
 				pbuffer += sizeof(u32);
 				ix += sizeof(u32);
 				switch ((pbuffer[0] >> 4) & 0xf) {

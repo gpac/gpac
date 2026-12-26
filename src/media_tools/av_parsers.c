@@ -1696,7 +1696,6 @@ u64 av1_bit_position(GF_BitStream *bs)
 
 void av1_parse_sequence_header_obu(GF_BitStream *bs, AV1State *state)
 {
-	u8 buffer_delay_length_minus_1 = 0;
 	state->frame_state.seen_seq_header = GF_TRUE;
 	state->config->seq_profile = gf_bs_read_int_log(bs, 3, "seq_profile");
 	state->still_picture = gf_bs_read_int_log(bs, 1, "still_picture");
@@ -1739,7 +1738,7 @@ void av1_parse_sequence_header_obu(GF_BitStream *bs, AV1State *state)
 			if (state->decoder_model_info_present_flag) {
 				state->decoder_model_present_for_this_op[i] = gf_bs_read_int_log_idx(bs, 1, "decoder_model_present_for_this_op", i);
 				if (state->decoder_model_present_for_this_op[i]) {
-					operating_parameters_info(bs, i, buffer_delay_length_minus_1);
+					operating_parameters_info(bs, i, state->buffer_delay_length - 1);
 				}
 			}
 			else {
@@ -3614,7 +3613,7 @@ static void av1_parse_uncompressed_header(GF_BitStream *bs, AV1State *state)
 			u32 opNum;
 			for (opNum = 0; opNum < state->operating_points_count; opNum++) {
 				if (state->decoder_model_present_for_this_op[opNum]) {
-					u8 opPtIdc = state->operating_point_idc[opNum];
+					u16 opPtIdc = state->operating_point_idc[opNum];
 					u8 inTemporalLayer = (opPtIdc >> state->temporal_id) & 1;
 					u8 inSpatialLayer = (opPtIdc >> (state->spatial_id + 8)) & 1;
 					if (opPtIdc == 0 || (inTemporalLayer && inSpatialLayer)) {
@@ -4705,6 +4704,12 @@ GF_Err gf_media_prores_parse_bs(GF_BitStream *bs, GF_ProResFrameInfo *prores_fra
 	pos = gf_bs_get_position(bs) - pos;
 	if (pos != prores_frame->frame_hdr_size) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[ProRes] Invalid frame header size, expected %d got %d\n", prores_frame->frame_hdr_size, (u32) pos));
+		gf_bs_seek(bs, start);
+		return GF_NON_COMPLIANT_BITSTREAM;
+	}
+	//frame size includes size, identifier and frame header
+	if (prores_frame->frame_size < 8 + (u32) prores_frame->frame_hdr_size) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[ProRes] Invalid frame size %u\n", prores_frame->frame_size));
 		gf_bs_seek(bs, start);
 		return GF_NON_COMPLIANT_BITSTREAM;
 	}
@@ -6003,11 +6008,12 @@ static s32 gf_avc_read_sps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 subs
 	sps->profile_idc = profile_idc;
 	sps->level_idc = level_idc;
 	sps->prof_compat = pcomp;
-	sps->log2_max_frame_num = gf_bs_read_ue_log(bs, "log2_max_frame_num") + 4;
-	if (sps->log2_max_frame_num>16) {
-		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[avc-h264] invalid SPS: log2_max_frame_num_minus4 shall be less than 12, but is %d\n", sps->log2_max_frame_num-4));
+	sps->log2_max_frame_num = gf_bs_read_ue_log(bs, "log2_max_frame_num");
+	if (sps->log2_max_frame_num>12) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[avc-h264] invalid SPS: log2_max_frame_num_minus4 shall not be greater than 12, but is %u\n", sps->log2_max_frame_num));
 		AVC_SPS_BROKEN
 	}
+	sps->log2_max_frame_num += 4;
 	sps->poc_type = gf_bs_read_ue_log(bs, "poc_type");
 	if (sps->poc_type>2) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[avc-h264] invalid SPS: pic_order_cnt_type shall be less than 2, but is %d\n", sps->poc_type));
@@ -6018,11 +6024,12 @@ static s32 gf_avc_read_sps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 subs
 	sps->chroma_bit_depth_m8 = chroma_bd;
 
 	if (sps->poc_type == 0) {
-		sps->log2_max_poc_lsb = gf_bs_read_ue_log(bs, "log2_max_poc_lsb") + 4;
-		//log2_max_poc_lsb shall be in the range of 0 to 12, inclusive
-		if (sps->log2_max_poc_lsb>16) {
+		sps->log2_max_poc_lsb = gf_bs_read_ue_log(bs, "log2_max_poc_lsb");
+		//log2_max_poc_lsb_minus4 shall be in the range of 0 to 12, inclusive
+		if (sps->log2_max_poc_lsb>12) {
 			AVC_SPS_BROKEN
 		}
+		sps->log2_max_poc_lsb += 4;
 	}
 	else if (sps->poc_type == 1) {
 		sps->delta_pic_order_always_zero_flag = gf_bs_read_int_log(bs, 1, "delta_pic_order_always_zero_flag");
@@ -6084,6 +6091,10 @@ static s32 gf_avc_read_sps_bs_internal(GF_BitStream *bs, AVCState *avc, u32 subs
 		ct = gf_bs_read_ue_log(bs, "frame_crop_top_offset");
 		cb = gf_bs_read_ue_log(bs, "frame_crop_bottom_offset");
 
+		if (((u64) cl + cr) * CropUnitX >= sps->width || ((u64) ct + cb) * CropUnitY >= sps->height) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[avc-h264] invalid SPS: frame cropping is larger than the picture\n"));
+			AVC_SPS_BROKEN
+		}
 		sps->width -= CropUnitX * (cl + cr);
 		sps->height -= CropUnitY * (ct + cb);
 		cl *= CropUnitX;
@@ -6767,9 +6778,9 @@ static s32 avc_parse_pic_timing_sei(GF_BitStream *bs, AVCState *avc)
 							}
 						}
 					}
-					if (avc->sps[sps_id].vui.hrd.time_offset_length > 0)
-						gf_bs_read_int_log_idx(bs, avc->sps[sps_id].vui.hrd.time_offset_length, "time_offset", i);
 				}
+				if (avc->sps[sps_id].vui.hrd.time_offset_length > 0)
+					gf_bs_read_int_log_idx(bs, avc->sps[sps_id].vui.hrd.time_offset_length, "time_offset", i);
 				if ((1 + unit_field_based_flag) * avc->sps[sps_id].vui.num_units_in_tick) {
 					tc->max_fps = gf_ceil(avc->sps[sps_id].vui.time_scale / ((1 + unit_field_based_flag) * avc->sps[sps_id].vui.num_units_in_tick));
 				} else {
@@ -8389,9 +8400,17 @@ s32 hevc_parse_slice_segment(GF_BitStream *bs, HEVCState *hevc, HEVCSliceInfo *s
 				si->num_ref_idx_l1_active = pps->num_ref_idx_l1_default_active;
 
 			if (gf_bs_read_int_log(bs, 1, "num_ref_idx_active_override_flag")) {
-				si->num_ref_idx_l0_active = 1 + gf_bs_read_ue_log(bs, "num_ref_idx_l0_active");
+				u32 nb_l0 = gf_bs_read_ue_log(bs, "num_ref_idx_l0_active");
+				u32 nb_l1 = 0;
 				if (si->slice_type == GF_HEVC_SLICE_TYPE_B)
-					si->num_ref_idx_l1_active = 1 + gf_bs_read_ue_log(bs, "num_ref_idx_l1_active");
+					nb_l1 = gf_bs_read_ue_log(bs, "num_ref_idx_l1_active");
+				if ((nb_l0>14) || (nb_l1>14)) {
+					GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[HEVC] Invalid number of active references in slice, max minus1 shall be 14\n"));
+					return -1;
+				}
+				si->num_ref_idx_l0_active = 1 + nb_l0;
+				if (si->slice_type == GF_HEVC_SLICE_TYPE_B)
+					si->num_ref_idx_l1_active = 1 + nb_l1;
 			}
 
 			if (pps->lists_modification_present_flag && si->st_rps) {
@@ -8801,8 +8820,15 @@ static void gf_hevc_vvc_parse_sei(char *buffer, u32 nal_size, HEVCState *hevc, V
 	GF_BitStream *bs;
 	GF_SEIInfo *sei = hevc ? &hevc->sei : &vvc->sei;
 
-	hdr = buffer[0];
-	if (((hdr & 0x7e) >> 1) != GF_HEVC_NALU_SEI_PREFIX) return;
+	if (nal_size<2) return;
+	//the NAL type is in the first header byte for HEVC, in the second one for VVC
+	if (hevc) {
+		hdr = buffer[0];
+		if (((hdr & 0x7e) >> 1) != GF_HEVC_NALU_SEI_PREFIX) return;
+	} else {
+		hdr = (u8) buffer[1];
+		if ((hdr >> 3) != GF_VVC_NALU_SEI_PREFIX) return;
+	}
 
 	bs = gf_bs_new(buffer, nal_size, GF_BITSTREAM_READ);
 	gf_bs_enable_emulation_byte_removal(bs, GF_TRUE);
@@ -8867,7 +8893,7 @@ static void gf_hevc_vvc_parse_sei(char *buffer, u32 nal_size, HEVCState *hevc, V
 			break;
 		// time_code
 		case 136:
-			hevc_parse_pic_timing_sei(bs, hevc);
+			if (hevc) hevc_parse_pic_timing_sei(bs, hevc);
 			break;
 		case 148:
 			if (hevc) {
@@ -9823,11 +9849,12 @@ static s32 gf_hevc_read_sps_bs_internal(GF_BitStream *bs, HEVCState *hevc, u8 la
 		sps->bit_depth_chroma = 8 + gf_bs_read_ue_log(bs, "bit_depth_chroma_minus8");
 	}
 
-	sps->log2_max_pic_order_cnt_lsb = 4 + gf_bs_read_ue_log(bs, "log2_max_pic_order_cnt_lsb_minus4");
-	if (sps->log2_max_pic_order_cnt_lsb>16) {
-		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[HEVC] Invalid log2_max_pic_order_cnt_lsb_minus4 %d, max shall be 12\n", sps->log2_max_pic_order_cnt_lsb-4));
+	u32 log2_max_poc_lsb_minus4 = gf_bs_read_ue_log(bs, "log2_max_pic_order_cnt_lsb_minus4");
+	if (log2_max_poc_lsb_minus4>12) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[HEVC] Invalid log2_max_pic_order_cnt_lsb_minus4 %u, max shall be 12\n", log2_max_poc_lsb_minus4));
 		HEVC_SPS_BROKEN
 	}
+	sps->log2_max_pic_order_cnt_lsb = 4 + log2_max_poc_lsb_minus4;
 
 	if (!multiLayerExtSpsFlag) {
 		sps->sub_layer_ordering_info_present_flag = gf_bs_read_int_log(bs, 1, "sub_layer_ordering_info_present_flag");
@@ -10118,8 +10145,14 @@ static s32 gf_hevc_read_pps_bs_internal(GF_BitStream *bs, HEVCState *hevc)
 	pps->num_extra_slice_header_bits = gf_bs_read_int_log(bs, 3, "num_extra_slice_header_bits");
 	pps->sign_data_hiding_flag = gf_bs_read_int_log(bs, 1, "sign_data_hiding_flag");
 	pps->cabac_init_present_flag = gf_bs_read_int_log(bs, 1, "cabac_init_present_flag");
-	pps->num_ref_idx_l0_default_active = 1 + gf_bs_read_ue_log(bs, "num_ref_idx_l0_default_active");
-	pps->num_ref_idx_l1_default_active = 1 + gf_bs_read_ue_log(bs, "num_ref_idx_l1_default_active");
+	pps->num_ref_idx_l0_default_active = gf_bs_read_ue_log(bs, "num_ref_idx_l0_default_active");
+	pps->num_ref_idx_l1_default_active = gf_bs_read_ue_log(bs, "num_ref_idx_l1_default_active");
+	if ((pps->num_ref_idx_l0_default_active>14) || (pps->num_ref_idx_l1_default_active>14)) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[HEVC] Invalid default number of active references, max minus1 shall be 14\n"));
+		HEVC_PPS_BROKEN
+	}
+	pps->num_ref_idx_l0_default_active++;
+	pps->num_ref_idx_l1_default_active++;
 	pps->pic_init_qp_minus26 = gf_bs_read_se_log(bs, "pic_init_qp_minus26");
 	pps->constrained_intra_pred_flag = gf_bs_read_int_log(bs, 1, "constrained_intra_pred_flag");
 	pps->transform_skip_enabled_flag = gf_bs_read_int_log(bs, 1, "transform_skip_enabled_flag");
@@ -11447,6 +11480,7 @@ Bool gf_vorbis_parse_header(GF_VorbisParser *vp, u8 *data, u32 data_len)
 			u32 *parts, *class_dims, count, rangebits;
 			u32 max_class = 0;
 			nb_part = oggpack_read(&opb, 5);
+			if (nb_part==(u32) -1) return GF_FALSE;
 			parts = (u32*)gf_malloc(sizeof(u32) * nb_part);
 			for (j = 0; j < nb_part; j++) {
 				parts[j] = oggpack_read(&opb, 4);
@@ -12901,7 +12935,12 @@ static s32 gf_vvc_read_pps_bs_internal(GF_BitStream *bs, VVCState *vvc)
 				VVC_PPS_BROKEN
 			}
 		}
-		pps_subpic_id_len = 1 + gf_bs_read_ue(bs);
+		pps_subpic_id_len = gf_bs_read_ue(bs);
+		if (pps_subpic_id_len>15) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[VVC] Invalid pps_subpic_id_len_minus1 %u, max shall be 15\n", pps_subpic_id_len));
+			VVC_PPS_BROKEN
+		}
+		pps_subpic_id_len++;
 		for (i=0; i<pps_num_subpics; i++) {
 			VVC_SubpicInfo *sp = &pps->subpics[i];
 			sp->id = gf_bs_read_int_log_idx(bs, pps_subpic_id_len, "subpic_id", i);
@@ -13947,7 +13986,12 @@ static s32 vvc_parse_slice(GF_BitStream *bs, VVCState *vvc, VVCSliceInfo *si)
 			return 0;
 		}
 		if (nb_entry_points) {
-			u32 nb_bits = 1 + gf_bs_read_ue_log(bs, "sh_entry_offset_len_minus1");
+			u32 nb_bits = gf_bs_read_ue_log(bs, "sh_entry_offset_len_minus1");
+			if (nb_bits>31) {
+				GF_LOG(GF_LOG_ERROR, GF_LOG_CODING, ("[VVC] Invalid sh_entry_offset_len_minus1 %u, max shall be 31\n", nb_bits));
+				return -1;
+			}
+			nb_bits++;
 			for (i=0; i<(u32) nb_entry_points; i++) {
 				gf_bs_read_int_log_idx(bs, nb_bits, "sh_entry_point_offset_minus1", i);
 			}
@@ -17455,9 +17499,9 @@ static Bool gf_ac4_dialog_enhancement_info(GF_BitStream *bs, GF_AC4SubStream *su
 
 static Bool gf_ac4_emdf_payloads_substream(GF_BitStream *bs, GF_AC4SubStream *substream)
 {
-	u32 emdf_payload_id, emdf_payload_size, remaining_bits, i;
+	u32 emdf_payload_id, emdf_payload_size, i;
 	u8 b_smpoffst = 0, b_payload_frame_aligned = 0;
-	u64 pos;
+	u64 pos, remaining_bits, nb_read;
 
 	emdf_payload_id = gf_bs_read_int_log(bs, 5, "emdf_payload_id");
 	while (gf_bs_available(bs) && emdf_payload_id != 0) {
@@ -17494,8 +17538,8 @@ static Bool gf_ac4_emdf_payloads_substream(GF_BitStream *bs, GF_AC4SubStream *su
 		}
 
 		emdf_payload_size = gf_ac4_variable_bits(bs, 8);
-		if (gf_bs_available(bs) < emdf_payload_size * 8) {
-			// not enough bits for the payload, skip the rest of the payloads
+		if (gf_bs_available(bs) < emdf_payload_size) {
+			// not enough bytes for the payload, skip the rest of the payloads
 			break;
 		}
 
@@ -17510,7 +17554,13 @@ static Bool gf_ac4_emdf_payloads_substream(GF_BitStream *bs, GF_AC4SubStream *su
 				break;
 		}
 
-		remaining_bits = emdf_payload_size * 8 - (gf_bs_get_bit_offset(bs) - pos);
+		nb_read = gf_bs_get_bit_offset(bs) - pos;
+		remaining_bits = (u64) emdf_payload_size * 8;
+		if (nb_read > remaining_bits) {
+			GF_LOG(GF_LOG_WARNING, GF_LOG_CODING, ("[AC4] EMDF payload %u is larger than its size, skipping remaining payloads\n", emdf_payload_id));
+			break;
+		}
+		remaining_bits -= nb_read;
 		gf_bs_read_int(bs, remaining_bits % 8); // skip remaining bits in the current byte
 		for (i = 0; i < remaining_bits / 8; i++) {
 			gf_bs_read_int(bs, 8);
@@ -18067,6 +18117,10 @@ static Bool gf_ac4_raw_frame(GF_BitStream *bs, GF_AC4Config* hdr, Bool full_pars
 				break;
 			}
 		}
+
+		// only use what was parsed, the announced number may be anything
+		n_presentations = gf_list_count(hdr_p_list);
+		stream->n_presentations = n_presentations;
 
 		// calloc the space for GF_LIST<GF_AC4SubStreamGroupV1>
 		parsed_substream_groups = gf_list_new();

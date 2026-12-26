@@ -1936,6 +1936,7 @@ static void naludmx_check_pid(GF_Filter *filter, GF_NALUDmxCtx *ctx, Bool force_
 	if (ctx->explicit || !has_hevc_base) {
 		u32 enh_cid = GF_CODECID_SVC;
 		if (ctx->codecid==GF_CODECID_HEVC) enh_cid = GF_CODECID_LHVC;
+		else if (ctx->codecid==GF_CODECID_VVC) enh_cid = GF_CODECID_VVC;
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_CODECID, & PROP_UINT(enh_cid));
 		if (dsi) gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_DECODER_CONFIG, &PROP_DATA_NO_COPY(dsi, dsi_size) );
 	} else {
@@ -2635,7 +2636,7 @@ static s32 naludmx_parse_nal_hevc(GF_NALUDmxCtx *ctx, char *data, u32 size, Bool
 		ctx->nb_aud++;
 		if (!ctx->audelim) {
 			*skip_nal = GF_TRUE;
-		} else if (!ctx->opid) {
+		} else if (!ctx->opid && (size>=3)) {
 			ctx->has_initial_aud = GF_TRUE;
 			memcpy(ctx->init_aud, data, 3);
 		}
@@ -2842,7 +2843,7 @@ static s32 naludmx_parse_nal_vvc(GF_NALUDmxCtx *ctx, char *data, u32 size, Bool 
 		ctx->nb_aud++;
 		//no skip AUD in VVC
 
-		if (!ctx->opid) {
+		if (!ctx->opid && (size>=3)) {
 			ctx->has_initial_aud = GF_TRUE;
 			memcpy(ctx->init_aud, data, 3);
 		}
@@ -2945,7 +2946,7 @@ static s32 naludmx_parse_nal_avc(GF_NALUDmxCtx *ctx, char *data, u32 size, u32 n
 		ctx->nb_aud++;
 		if (!ctx->audelim) {
 			*skip_nal = GF_TRUE;
-		} else if (!ctx->opid) {
+		} else if (!ctx->opid && (size>=2)) {
 			ctx->has_initial_aud = GF_TRUE;
 			memcpy(ctx->init_aud, data, 2);
 		}

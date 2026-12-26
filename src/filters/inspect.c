@@ -588,6 +588,12 @@ static void dump_unregistered_sei(FILE *dump, GF_BitStream *bs, u32 sei_size)
 		0xbb, 0x3b, 0x13, 0x42, 0x0e, 0x08, 0xc7, 0x62
 	};
 
+	//payload starts with a 16 bytes UUID
+	if (sei_size < 16) {
+		GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("Invalid unregistered SEI size %u\n", sei_size));
+		return;
+	}
+
 	//uuid
 	u32 i;
 	bin128 uuid = {0};
@@ -799,10 +805,10 @@ static void dump_avc_pic_timing(FILE *dump, GF_BitStream *bs, AVCState *avc)
 							}
 						}
 					}
-					if (avc->sps[sps_id].vui.hrd.time_offset_length > 0) {
-						inspect_printf(dump, " time_offset_length_%d=\"%d\"", i, avc->sps[sps_id].vui.hrd.time_offset_length);
-						gf_bs_inspect_int(bs, dump, "time_offset_value", i, avc->sps[sps_id].vui.hrd.time_offset_length);
-					}
+				}
+				if (avc->sps[sps_id].vui.hrd.time_offset_length > 0) {
+					inspect_printf(dump, " time_offset_length_%d=\"%d\"", i, avc->sps[sps_id].vui.hrd.time_offset_length);
+					gf_bs_inspect_int(bs, dump, "time_offset_value", i, avc->sps[sps_id].vui.hrd.time_offset_length);
 				}
 
 				inspect_printf(dump, " time_code_%d=\"%02d:%02d:%02d:%02d\"", i, hours, minutes, seconds, n_frames);
@@ -1661,6 +1667,7 @@ static void av1_dump_tile(FILE *dump, u32 idx, AV1Tile *tile)
 
 static u64 gf_inspect_dump_obu_internal(FILE *dump, AV1State *av1, u8 *obu_ptr, u64 obu_ptr_length, ObuType obu_type, u64 obu_size, u32 hdr_size, Bool dump_crc, PidCtx *pctx, GF_InspectSampleAnalyzeMode full_dump, u8 *sai_buffer, u32 sai_buffer_size, u32 offset_in_sample)
 {
+	GF_Err e = GF_OK;
 	//when the pid context is not set, obu_size (which includes the header size in gpac) must be set
 	if (!pctx && (obu_size <= 1))
 		return obu_size;
@@ -1675,7 +1682,7 @@ static u64 gf_inspect_dump_obu_internal(FILE *dump, AV1State *av1, u8 *obu_ptr, 
 
 			inspect_printf(dump, "   <OBU");
 		}
-		gf_av1_parse_obu(pctx->bs, &obu_type, &obu_size, &hdr_size, pctx->av1_state);
+		e = gf_av1_parse_obu(pctx->bs, &obu_type, &obu_size, &hdr_size, pctx->av1_state);
 
 		if (full_dump>=INSPECT_ANALYZE_BS) {
 			gf_bs_set_logger(pctx->bs, NULL, NULL);
@@ -1769,7 +1776,8 @@ static u64 gf_inspect_dump_obu_internal(FILE *dump, AV1State *av1, u8 *obu_ptr, 
 		inspect_printf(dump, "   </OBU>\n");
 		break;
 	case OBU_METADATA:
-		if (obu_ptr_length>hdr_size) {
+		//sizes are not set if the OBU could not be parsed
+		if ((e==GF_OK) && (obu_ptr_length>hdr_size)) {
 			GF_BitStream *bs = gf_bs_new(obu_ptr+hdr_size, obu_ptr_length-hdr_size, GF_BITSTREAM_READ);
 			u8 nb_bytes = 0;
 			ObuMetadataType metadata_type = (ObuMetadataType)gf_av1_leb128_read(bs, &nb_bytes);
@@ -1789,7 +1797,8 @@ static u64 gf_inspect_dump_obu_internal(FILE *dump, AV1State *av1, u8 *obu_ptr, 
 					break;
 				case OBU_METADATA_TYPE_PRIVATE_TIMECODE_SIMPLE:
 				case OBU_METADATA_TYPE_PRIVATE_TIMECODE_SIMPLE_BIS:
-					dump_unregistered_sei(dump, bs, obu_size - hdr_size - nb_bytes);
+					if (obu_size >= (u64) hdr_size + nb_bytes)
+						dump_unregistered_sei(dump, bs, (u32) (obu_size - hdr_size - nb_bytes));
 					break;
 				default:
 					break;
@@ -2138,10 +2147,9 @@ static void gf_inspect_dump_mhas(FILE *dump, u8 *ptr, u64 frame_size, Bool dump_
 			break;
 		}
 		gf_bs_align(bs);
-		pos = gf_bs_get_position(bs) - pos;
-		if (pos < size)
-			gf_bs_skip_bytes(bs, size - pos);
-
+		//go to end of packet, even if more than the packet size was parsed
+		if (size > frame_size - pos) break;
+		gf_bs_seek(bs, pos + size);
 	}
 	inspect_printf(dump, "   </MHASFrame>\n");
 }
@@ -2416,7 +2424,6 @@ static void scte35_parse_segmentation_descriptor(FILE *dump, GF_BitStream *bs)
 			for (u8 i=0; i<component_count; i++) {
 				inspect_printf(dump, " componentTag=\"%u\"", gf_bs_read_u8(bs));
 				gf_bs_read_int(bs, 7); //reserved
-				inspect_printf(dump, " componentTag=\"%u\"", gf_bs_read_u8(bs));
 				inspect_printf(dump, " ptsOffset=\""LLU"\"", gf_bs_read_long_int(bs, 33));
 			}
 		}
@@ -3275,9 +3282,9 @@ u32 gf_m4v_parser_get_obj_type(GF_M4VParser *m4v);
 static const char *get_frame_type_name(u32 ftype)
 {
 	switch (ftype) {
-	case 2: return "B";
-	case 1: return "P";
-	case 0: return "I";
+	case 3: return "B";
+	case 2: return "P";
+	case 1: return "I";
 	default: return "unknown";
 	}
 }
@@ -3409,7 +3416,7 @@ static void inspect_format_tmcd_internal(const u8 *data, u32 size, u32 tmcd_flag
 		s = gf_bs_read_u8(bs);
 		f = gf_bs_read_u8(bs);
 
-		if (tmcd_fpt && (f > tmcd_fpt))
+		if (tmcd_fpt && (f >= tmcd_fpt))
 			parse_fmt = 2;
 		else if ((m>=60) || (s>=60))
 			parse_fmt = 2;
@@ -4093,7 +4100,10 @@ static void inspect_reset_parsers(PidCtx *pctx, void *keep_parser_address)
 		gf_m4v_parser_del(pctx->mv124_state);
 		pctx->mv124_state = NULL;
 	}
-	if (pctx->vpcc) gf_odf_vp_cfg_del(pctx->vpcc);
+	if (pctx->vpcc) {
+		gf_odf_vp_cfg_del(pctx->vpcc);
+		pctx->vpcc = NULL;
+	}
 }
 #endif
 
