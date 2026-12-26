@@ -203,6 +203,15 @@ static void id3dmx_set_string(GF_FilterPid *apid, char *name, u8 *buf, Bool is_d
 {
 	if ((buf[0]==0xFF) || (buf[0]==0xFE)) {
 		const u16 *sptr = (u16 *) (buf+2);
+		//big-endian BOM
+		if ((buf[0]==0xFE) && (buf[1]==0xFF)) {
+			u8 *c;
+			for (c = buf+2; c[0] || c[1]; c += 2) {
+				u8 first = c[0];
+				c[0] = c[1];
+				c[1] = first;
+			}
+		}
 		u32 len = UTF8_MAX_BYTES_PER_CHAR * gf_utf8_wcslen(sptr);
 		char *tmp = gf_malloc(len+1);
 		len = gf_utf8_wcstombs(tmp, len, &sptr);
@@ -280,7 +289,8 @@ void id3dmx_flush(GF_Filter *filter, u8 *id3_buf, u32 id3_buf_size, GF_FilterPid
 		tag_idx = gf_itags_find_by_id3tag(ftag);
 
 		if (ftag==GF_ID3V2_FRAME_TXXX) {
-			sep = memchr(buf, 0, fsize);
+			//first char is text encoding, then description
+			sep = memchr(buf+1, 0, fsize-1);
 			if (sep) {
 				if (!stricmp(buf+1, "comment")) {
 					id3dmx_set_string(audio_pid, "comment", sep+1, GF_FALSE);

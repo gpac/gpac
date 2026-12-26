@@ -203,6 +203,65 @@ unittest(mpeg2_picture_types)
 	CHECK_INSPECT("ut-types.m2v", mpeg2, "frameType=\"I\"", "frameType=\"unknown\"");
 }
 
+unittest(flac_sample_rate)
+{
+	//the sample rate is in kHz after the first frame header, or only in STREAMINFO
+	static const u8 flac[] = {
+		0x66,0x4c,0x61,0x43,0x80,0x00,0x00,0x22,0x00,0xc0,0x00,0xc0,0x00,0x00,0x00,0x00,
+		0x00,0x00,0x0a,0xbe,0x02,0xf0,0x00,0x00,0x00,0xc0,0x00,0x00,0x00,0x00,0x00,0x00,
+		0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xf8,0x1c,0x18,0x00,0x2c,
+		0x07,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+		0x00,0x00
+	};
+	u8 data[sizeof(flac)];
+	memcpy(data, flac, sizeof(flac));
+	CHECK_INSPECT("ut-khz.flac", data, "SampleRate=\"44000\"", NULL);
+	data[44] = 0x10;
+	data[47] = 0xd7;
+	data[48] = 0;
+	CHECK_INSPECT("ut-info.flac", data, "SampleRate=\"44000\"", NULL);
+}
+
+unittest(mp3_id3_text_frames)
+{
+	//user text with an encoding byte, title in big-endian UTF-16
+	static const u8 user_text[] = {
+		'I','D','3',3,0,0,0,0,0,0x16,'T','X','X','X',0,0,0,0x0c,0,0,
+		0,'M','Y','T','A','G',0,'V','A','L','U','E'
+	};
+	static const u8 title[] = {
+		'I','D','3',3,0,0,0,0,0,0x0f,'T','I','T','2',0,0,0,0x05,0,0,
+		1,0xfe,0xff,0,'A'
+	};
+	const u32 frame_size = 417;
+	u8 data[900];
+	memset(data, 0, sizeof(data));
+	memcpy(data, user_text, sizeof(user_text));
+	data[sizeof(user_text)] = data[sizeof(user_text)+frame_size] = 0xff;
+	data[sizeof(user_text)+1] = data[sizeof(user_text)+frame_size+1] = 0xfb;
+	data[sizeof(user_text)+2] = data[sizeof(user_text)+frame_size+2] = 0x90;
+	check_inspect("ut-txxx.mp3", data, sizeof(user_text)+2*frame_size, "tag_MYTAG=\"VALUE\"", NULL);
+
+	memset(data, 0, sizeof(data));
+	memcpy(data, title, sizeof(title));
+	data[sizeof(title)] = data[sizeof(title)+frame_size] = 0xff;
+	data[sizeof(title)+1] = data[sizeof(title)+frame_size+1] = 0xfb;
+	data[sizeof(title)+2] = data[sizeof(title)+frame_size+2] = 0x90;
+	check_inspect("ut-title.mp3", data, sizeof(title)+2*frame_size, "title=\"A\"", NULL);
+}
+
+unittest(amr_toc_and_duration)
+{
+	u8 data[6 + 10*13];
+	u32 i;
+	memset(data, 0, sizeof(data));
+	memcpy(data, "#!AMR\n", 6);
+	//a TOC of 0 is a 4.75 kbps frame with quality bit not set
+	CHECK_INSPECT("ut-toc.amr", data, "SampleRate=\"8000\"", NULL);
+	for (i=0; i<10; i++) data[6 + i*13] = 0x04;
+	CHECK_INSPECT("ut-dur.amr", data, "Duration=\"1600/8000\"", NULL);
+}
+
 #else
 unittest_disabled(av1_operating_parameters_size, "AV parsers disabled")
 unittest_disabled(av1_metadata_invalid_size, "AV parsers disabled")
@@ -213,7 +272,29 @@ unittest_disabled(vvc_layered_codec_id, "AV parsers disabled")
 unittest_disabled(vvc_content_light_level_sei, "AV parsers disabled")
 unittest_disabled(prores_frame_rate_and_size, "AV parsers disabled")
 unittest_disabled(mpeg2_picture_types, "AV parsers disabled")
+unittest_disabled(flac_sample_rate, "AV parsers disabled")
+unittest_disabled(mp3_id3_text_frames, "AV parsers disabled")
+unittest_disabled(amr_toc_and_duration, "AV parsers disabled")
 #endif //GPAC_DISABLE_AV_PARSERS
+
+unittest(wav_chunks)
+{
+	//an odd-sized chunk is padded
+	static const u8 odd[] = {
+		'R','I','F','F',0x3e,0,0,0,'W','A','V','E','J','U','N','K',1,0,0,0,0,0,
+		'f','m','t',' ',0x10,0,0,0,1,0,1,0,0x40,0x1f,0,0,0x80,0x3e,0,0,2,0,0x10,0,
+		'd','a','t','a',0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+	};
+	//a chunk after the samples is not audio
+	static const u8 trailing[] = {
+		'R','I','F','F',0x40,0,0,0,'W','A','V','E',
+		'f','m','t',' ',0x10,0,0,0,1,0,1,0,0x40,0x1f,0,0,0x80,0x3e,0,0,2,0,0x10,0,
+		'd','a','t','a',0x10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+		'J','U','N','K',4,0,0,0,'A','B','C','D'
+	};
+	CHECK_INSPECT("ut-odd.wav", odd, "SampleRate=\"8000\"", NULL);
+	CHECK_INSPECT("ut-trailing.wav", trailing, "size=\"16\"", NULL);
+}
 
 unittest(y4m_negative_size)
 {

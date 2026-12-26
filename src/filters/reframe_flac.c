@@ -473,7 +473,7 @@ static Bool flac_parse_header(GF_FLACDmxCtx *ctx, char *data, u32 size, FLACHead
 
 	if (sample_rate==0) sample_rate = ctx->sample_rate;
 	else if ((sample_rate&0xC)==0xC) {
-		if (sample_rate==0xC) sample_rate = gf_bs_read_u8(ctx->bs);
+		if (sample_rate==0xC) sample_rate = 1000*gf_bs_read_u8(ctx->bs);
 		else if (sample_rate==0xD) sample_rate = gf_bs_read_u16(ctx->bs);
 		else if (sample_rate==0xE) sample_rate = 10*gf_bs_read_u16(ctx->bs);
 	} else {
@@ -692,6 +692,9 @@ restart:
 				}
 				if (last) break;
 			}
+			//the first frame header was parsed before STREAMINFO, which may give the sample rate
+			if (!hdr.sample_rate) hdr.sample_rate = ctx->sample_rate;
+
 			if (!dsi_end || !hdr.sample_rate || ! hdr.block_size) {
 				GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[FLACDmx] invalid FLAC header\n"));
 				ctx->in_error = GF_TRUE;

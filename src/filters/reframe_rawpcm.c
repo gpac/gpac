@@ -48,6 +48,9 @@ typedef struct
 	Bool reverse_play, done;
 
 	u32 probe_wave, wav_hdr_size;
+	//size of the wave data chunk (0 if unknown) and position in it
+	u32 wav_data_size;
+	u64 wav_data_pos;
 	Bool init_skip;
 	u8 *probe_data;
 	u32 probe_data_size;
@@ -126,9 +129,13 @@ GF_Err pcmreframe_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_re
 	p = gf_filter_pid_get_property(ctx->ipid, GF_PROP_PID_DOWN_SIZE);
 	if (p && p->value.longuint) {
 		u64 nb_frames = p->value.longuint;
-		if (ctx->probe_wave) nb_frames -= ctx->wav_hdr_size;
-		nb_frames /= ctx->Bps * ctx->ch;
 		ctx->total_frames = p->value.longuint;
+		if (ctx->probe_wave) nb_frames -= ctx->wav_hdr_size;
+		if (ctx->wav_data_size && (ctx->wav_data_size < nb_frames)) {
+			nb_frames = ctx->wav_data_size;
+			ctx->total_frames = ctx->wav_data_size;
+		}
+		nb_frames /= ctx->Bps * ctx->ch;
 		ctx->total_frames /= ctx->frame_size;
 
 		gf_filter_pid_set_property(ctx->opid, GF_PROP_PID_DURATION, &PROP_FRAC64_INT(nb_frames, ctx->sr));
@@ -151,6 +158,7 @@ static Bool pcmreframe_process_event(GF_Filter *filter, const GF_FilterEvent *ev
 			ctx->cts = 0;
 		}
 		ctx->done = GF_FALSE;
+		ctx->wav_data_pos = 0;
 
 		if (!ctx->total_frames)
 			return GF_TRUE;
@@ -171,6 +179,7 @@ static Bool pcmreframe_process_event(GF_Filter *filter, const GF_FilterEvent *ev
 		}
 
 		ctx->filepos = nb_frames * ctx->frame_size;
+		ctx->wav_data_pos = ctx->filepos;
 		ctx->reverse_play =  (evt->play.speed<0) ? GF_TRUE : GF_FALSE;
 
 		if (!ctx->initial_play_done) {
@@ -276,11 +285,14 @@ GF_Err pcmreframe_process(GF_Filter *filter)
 			type = gf_bs_read_u32(bs);
 			u32 csize = gf_bs_read_u32_le(bs); //subchunk size
 			if (type==GF_4CC('d', 'a', 't', 'a')) {
+				//0 or a very large value is used when the size is not known
+				ctx->wav_data_size = (csize < 0x7FFFF000) ? csize : 0;
 				break;
 			}
 
 			if (type!=GF_4CC('f', 'm', 't', ' ')) {
-				gf_bs_skip_bytes(bs, csize);
+				//chunks are padded to an even size
+				gf_bs_skip_bytes(bs, (u64) csize + (csize & 1));
 				continue;
 			}
 			//parse fmt
@@ -342,7 +354,7 @@ GF_Err pcmreframe_process(GF_Filter *filter)
 				if (ch_mask & 0x10000) ctx->layout |= GF_AUDIO_CH_REAR_CENTER_TOP;
 				if (ch_mask & 0x20000) ctx->layout |= GF_AUDIO_CH_SURROUND_TOP_RIGHT;
 			}
-			gf_bs_skip_bytes(bs, csize);
+			gf_bs_skip_bytes(bs, (u64) csize + (csize & 1));
 		}
 		if (gf_bs_is_overflow(bs)) {
 			if (!ctx->probe_data) {
@@ -406,6 +418,13 @@ GF_Err pcmreframe_process(GF_Filter *filter)
 
 	byte_offset+= ctx->wav_hdr_size;
 
+	//other chunks may follow the wave data
+	if (ctx->wav_data_size) {
+		u64 remain = (ctx->wav_data_pos < ctx->wav_data_size) ? (ctx->wav_data_size - ctx->wav_data_pos) : 0;
+		if (pck_size > remain) pck_size = (u32) remain;
+		ctx->wav_data_pos += pck_size;
+	}
+
 	while (pck_size) {
 		if (!ctx->out_pck) {
 			ctx->out_pck = gf_filter_pck_new_alloc(ctx->opid, ctx->frame_size, &ctx->out_data);
@@ -447,6 +466,7 @@ GF_Err pcmreframe_process(GF_Filter *filter)
 				}
 				ctx->cts -= ctx->framelen;
 				ctx->filepos -= ctx->frame_size;
+				ctx->wav_data_pos = ctx->filepos;
 				gf_filter_pid_drop_packet(ctx->ipid);
 				//post a seek, this will trash remaining packets in buffers
 				GF_FEVT_INIT(fevt, GF_FEVT_SOURCE_SEEK, ctx->ipid);
