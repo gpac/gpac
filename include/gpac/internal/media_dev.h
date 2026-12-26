@@ -1017,7 +1017,7 @@ typedef struct
 	u32 buffer_removal_time_length;
 	u8 operating_points_count;
 	u8 decoder_model_present_for_this_op[32];
-	u8 operating_point_idc[32];
+	u16 operating_point_idc[32];
 	u8 initial_display_delay_present_for_this_op[32];
 	u8 initial_display_delay_minus1_for_this_op[32];
 

@@ -1696,7 +1696,6 @@ u64 av1_bit_position(GF_BitStream *bs)
 
 void av1_parse_sequence_header_obu(GF_BitStream *bs, AV1State *state)
 {
-	u8 buffer_delay_length_minus_1 = 0;
 	state->frame_state.seen_seq_header = GF_TRUE;
 	state->config->seq_profile = gf_bs_read_int_log(bs, 3, "seq_profile");
 	state->still_picture = gf_bs_read_int_log(bs, 1, "still_picture");
@@ -1739,7 +1738,7 @@ void av1_parse_sequence_header_obu(GF_BitStream *bs, AV1State *state)
 			if (state->decoder_model_info_present_flag) {
 				state->decoder_model_present_for_this_op[i] = gf_bs_read_int_log_idx(bs, 1, "decoder_model_present_for_this_op", i);
 				if (state->decoder_model_present_for_this_op[i]) {
-					operating_parameters_info(bs, i, buffer_delay_length_minus_1);
+					operating_parameters_info(bs, i, state->buffer_delay_length - 1);
 				}
 			}
 			else {
@@ -3614,7 +3613,7 @@ static void av1_parse_uncompressed_header(GF_BitStream *bs, AV1State *state)
 			u32 opNum;
 			for (opNum = 0; opNum < state->operating_points_count; opNum++) {
 				if (state->decoder_model_present_for_this_op[opNum]) {
-					u8 opPtIdc = state->operating_point_idc[opNum];
+					u16 opPtIdc = state->operating_point_idc[opNum];
 					u8 inTemporalLayer = (opPtIdc >> state->temporal_id) & 1;
 					u8 inSpatialLayer = (opPtIdc >> (state->spatial_id + 8)) & 1;
 					if (opPtIdc == 0 || (inTemporalLayer && inSpatialLayer)) {
@@ -6773,9 +6772,9 @@ static s32 avc_parse_pic_timing_sei(GF_BitStream *bs, AVCState *avc)
 							}
 						}
 					}
-					if (avc->sps[sps_id].vui.hrd.time_offset_length > 0)
-						gf_bs_read_int_log_idx(bs, avc->sps[sps_id].vui.hrd.time_offset_length, "time_offset", i);
 				}
+				if (avc->sps[sps_id].vui.hrd.time_offset_length > 0)
+					gf_bs_read_int_log_idx(bs, avc->sps[sps_id].vui.hrd.time_offset_length, "time_offset", i);
 				if ((1 + unit_field_based_flag) * avc->sps[sps_id].vui.num_units_in_tick) {
 					tc->max_fps = gf_ceil(avc->sps[sps_id].vui.time_scale / ((1 + unit_field_based_flag) * avc->sps[sps_id].vui.num_units_in_tick));
 				} else {
@@ -8815,8 +8814,15 @@ static void gf_hevc_vvc_parse_sei(char *buffer, u32 nal_size, HEVCState *hevc, V
 	GF_BitStream *bs;
 	GF_SEIInfo *sei = hevc ? &hevc->sei : &vvc->sei;
 
-	hdr = buffer[0];
-	if (((hdr & 0x7e) >> 1) != GF_HEVC_NALU_SEI_PREFIX) return;
+	if (nal_size<2) return;
+	//the NAL type is in the first header byte for HEVC, in the second one for VVC
+	if (hevc) {
+		hdr = buffer[0];
+		if (((hdr & 0x7e) >> 1) != GF_HEVC_NALU_SEI_PREFIX) return;
+	} else {
+		hdr = (u8) buffer[1];
+		if ((hdr >> 3) != GF_VVC_NALU_SEI_PREFIX) return;
+	}
 
 	bs = gf_bs_new(buffer, nal_size, GF_BITSTREAM_READ);
 	gf_bs_enable_emulation_byte_removal(bs, GF_TRUE);
@@ -8881,7 +8887,7 @@ static void gf_hevc_vvc_parse_sei(char *buffer, u32 nal_size, HEVCState *hevc, V
 			break;
 		// time_code
 		case 136:
-			hevc_parse_pic_timing_sei(bs, hevc);
+			if (hevc) hevc_parse_pic_timing_sei(bs, hevc);
 			break;
 		case 148:
 			if (hevc) {

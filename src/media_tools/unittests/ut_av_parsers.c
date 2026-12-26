@@ -465,6 +465,28 @@ unittest(ac4_truncated_substream_group)
 	gf_free(frame);
 }
 
+unittest(av1_spatial_operating_point)
+{
+	//sequence header with operating_point_idc[0] = 0x100
+	static const u8 obu[] = { 0x0a, 0x0a, 0x00, 0x01, 0x00, 0x03, 0x37, 0xff, 0xe0, 0x0c, 0x00, 0x40 };
+	ObuType obu_type;
+	u64 obu_size;
+	u32 hdr_size;
+	GF_BitStream *bs = gf_bs_new(obu, sizeof(obu), GF_BITSTREAM_READ);
+	AV1State *state;
+
+	GF_SAFEALLOC(state, AV1State)
+	gf_av1_init_state(state);
+	state->config = gf_odf_av1_cfg_new();
+	gf_av1_parse_obu(bs, &obu_type, &obu_size, &hdr_size, state);
+	assert_equal((u32) state->operating_point_idc[0], 0x100, "%u");
+
+	gf_av1_reset_state(state, GF_TRUE);
+	gf_odf_av1_cfg_del(state->config);
+	gf_bs_del(bs);
+	gf_free(state);
+}
+
 unittest(vvc_pps_invalid_subpic_id_size)
 {
 	u8 *nal, nal_unit_type, temporal_id, layer_id;
@@ -532,6 +554,7 @@ unittest_disabled(hevc_sps_truncated_long_term_ref_pics, "AV parsers disabled")
 unittest_disabled(hevc_pps_truncated_chroma_qp_list, "AV parsers disabled")
 unittest_disabled(vvc_pps_truncated_slices_in_pic, "AV parsers disabled")
 unittest_disabled(ac4_truncated_substream_group, "AV parsers disabled")
+unittest_disabled(av1_spatial_operating_point, "AV parsers disabled")
 unittest_disabled(vvc_pps_invalid_subpic_id_size, "AV parsers disabled")
 unittest_disabled(hevc_pps_invalid_default_active_refs, "AV parsers disabled")
 #endif // !defined(GPAC_DISABLE_AV_PARSERS)
