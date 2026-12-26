@@ -3144,7 +3144,7 @@ static const char *filelist_probe_data(const u8 *data, u32 size, GF_FilterProbeS
 		if (!nl) break;
 		size -= (u32) (nl+1 - (char *) data);
 		data = nl+1;
-		if (is_cr && (data[0]=='\n')) {
+		if (is_cr && size && (data[0]=='\n')) {
 			size --;
 			data++;
 		}

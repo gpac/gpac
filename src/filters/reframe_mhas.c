@@ -859,7 +859,7 @@ static const char *mhas_dmx_probe_data(const u8 *data, u32 size, GF_FilterProbeS
 		const u8 *sync_start = memchr(ptr, 0xC0, size - pos);
 		if (!sync_start) return NULL;
 		u32 remain = size - (u32) (sync_start-data);
-		if (remain<2) return NULL;
+		if (remain<3) return NULL;
 		if ((sync_start[1]== 0x01) && (sync_start[2]==0xA5)) {
 			sync_pos = (s32) (sync_start - data);
 			break;

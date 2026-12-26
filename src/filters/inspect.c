@@ -4100,7 +4100,10 @@ static void inspect_reset_parsers(PidCtx *pctx, void *keep_parser_address)
 		gf_m4v_parser_del(pctx->mv124_state);
 		pctx->mv124_state = NULL;
 	}
-	if (pctx->vpcc) gf_odf_vp_cfg_del(pctx->vpcc);
+	if (pctx->vpcc) {
+		gf_odf_vp_cfg_del(pctx->vpcc);
+		pctx->vpcc = NULL;
+	}
 }
 #endif
 
