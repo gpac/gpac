@@ -182,8 +182,8 @@ static void oggdmx_get_stream_info(ogg_packet *oggpacket, OGGInfo *info)
 		gf_bs_read_int(bs, 24); /* frame height */
 		gf_bs_read_int(bs, 8); /* x offset */
 		gf_bs_read_int(bs, 8); /* y offset */
-		info->frame_rate.den = gf_bs_read_u32(bs);
 		info->frame_rate.num = gf_bs_read_u32(bs);
+		info->frame_rate.den = gf_bs_read_u32(bs);
 		info->sar.num = gf_bs_read_int(bs, 24); /* aspect_numerator */
 		info->sar.den =gf_bs_read_int(bs, 24); /* aspect_denominator */
 		gf_bs_read_int(bs, 8); /* colorspace */
@@ -191,9 +191,9 @@ static void oggdmx_get_stream_info(ogg_packet *oggpacket, OGGInfo *info)
 		gf_bs_read_int(bs, 6); /* quality */
 
 		/*patch for compatibility with old arch*/
-		if ((info->frame_rate.den==25025) && (info->frame_rate.num==1001) ) {
-			info->frame_rate.den = 25000;
-			info->frame_rate.num = 1000;
+		if ((info->frame_rate.num==25025) && (info->frame_rate.den==1001) ) {
+			info->frame_rate.num = 25000;
+			info->frame_rate.den = 1000;
 		}
 
 		keyframe_freq_force = 1 << gf_bs_read_int(bs, 5);
@@ -222,7 +222,7 @@ static void oggdmx_declare_pid(GF_Filter *filter, GF_OGGDmxCtx *ctx, GF_OGGStrea
 	gf_filter_pid_set_property(st->opid, GF_PROP_PID_STREAM_TYPE, &PROP_UINT(st->info.streamType) );
 	gf_filter_pid_set_property(st->opid, GF_PROP_PID_CODECID, &PROP_UINT(st->info.type) );
 	gf_filter_pid_set_property(st->opid, GF_PROP_PID_BITRATE, &PROP_UINT(st->info.bitrate) );
-	gf_filter_pid_set_property(st->opid, GF_PROP_PID_TIMESCALE, &PROP_UINT(st->info.sample_rate ? st->info.sample_rate : st->info.frame_rate.den) );
+	gf_filter_pid_set_property(st->opid, GF_PROP_PID_TIMESCALE, &PROP_UINT(st->info.sample_rate ? st->info.sample_rate : st->info.frame_rate.num) );
 	gf_filter_pid_set_property(st->opid, GF_PROP_PID_PROFILE_LEVEL, &PROP_UINT(0xFE) );
 
 	st_name = gf_stream_type_name(st->info.streamType);
@@ -415,9 +415,13 @@ static void oggdmx_check_dur(GF_Filter *filter, GF_OGGDmxCtx *ctx)
 	max_gran = 0;
 	while (1) {
 		char buf[2000];
-		while (ogg_sync_pageout(&oy, &oggpage) != 1 ) {
+		s32 res;
+		while ((res = ogg_sync_pageout(&oy, &oggpage)) != 1 ) {
 			char *buffer;
 			u32 bytes;
+
+			//bytes were skipped, more pages may be buffered
+			if (res<0) continue;
 
 			if (gf_feof(stream))
 				break;
@@ -428,7 +432,8 @@ static void oggdmx_check_dur(GF_Filter *filter, GF_OGGDmxCtx *ctx)
 			memcpy(buffer, buf, bytes);
 			ogg_sync_wrote(&oy, bytes);
 		}
-		if (gf_feof(stream))
+		//end of file and all buffered pages processed
+		if (res != 1)
 			break;
 
 		if (ogg_page_bos(&oggpage)) {
@@ -486,12 +491,12 @@ static void oggdmx_check_dur(GF_Filter *filter, GF_OGGDmxCtx *ctx)
 				s64 iframe = max_gran >> the_info.theora_kgs;
 				s64 pframe = max_gran - (iframe << the_info.theora_kgs);
 				pframe += iframe;
-				dur.num = (s32) (pframe / the_info.frame_rate.num);
+				dur.num = pframe * the_info.frame_rate.den;
 			} else {
 				dur.num = 0;
 			}
 			if (the_info.sample_rate) dur.den = the_info.sample_rate;
-			else dur.den = the_info.frame_rate.den;
+			else dur.den = the_info.frame_rate.num;
 		}
 
 		if (!ctx->duration.num || (ctx->duration.num  * dur.den != dur.num * ctx->duration.den)) {
@@ -550,7 +555,7 @@ static Bool oggdmx_process_event(GF_Filter *filter, const GF_FilterEvent *evt)
 			if (st->info.sample_rate) {
 				st->recomputed_ts = (u32) (ctx->start_range * st->info.sample_rate);
 			} else {
-				st->recomputed_ts = (u32) (ctx->start_range * st->info.frame_rate.den);
+				st->recomputed_ts = (u32) (ctx->start_range * st->info.frame_rate.num);
 			}
 		}
 
@@ -847,7 +852,7 @@ GF_Err oggdmx_process(GF_Filter *filter)
 					memcpy(output, (char *) oggpacket.packet, oggpacket.bytes);
 					gf_filter_pck_set_cts(dst_pck, st->recomputed_ts);
 					gf_filter_pck_set_sap(dst_pck, oggpackB_read(&opb, 1) ? GF_FILTER_SAP_NONE : GF_FILTER_SAP_1);
-					st->recomputed_ts += st->info.frame_rate.num;
+					st->recomputed_ts += st->info.frame_rate.den;
 				}
 				//this is audio
 				else {
