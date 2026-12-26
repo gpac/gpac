@@ -533,8 +533,13 @@ GF_Err gf_isom_extract_meta_item_get_cenc_info(GF_ISOFile *file, Bool root_meta,
 	GF_MetaBox *meta = gf_isom_get_meta(file, root_meta, track_num);
 	if (!meta) return GF_BAD_PARAM;
 
-	ipma = meta->item_props->property_association;
-	ipco = meta->item_props->property_container;
+	*is_protected = GF_FALSE;
+	if (meta->item_props) {
+		ipma = meta->item_props->property_association;
+		ipco = meta->item_props->property_container;
+	}
+	//no properties, item is not protected
+	if (!ipma || !ipco) return GF_OK;
 
 	count = gf_list_count(ipma->entries);
 	for (i = 0; i < count; i++) {
@@ -571,7 +576,7 @@ GF_Err gf_isom_extract_meta_item_get_cenc_info(GF_ISOFile *file, Bool root_meta,
 	count = gf_list_count(meta->item_refs->references);
 	for (i=0; i<count; i++) {
 		GF_ItemReferenceTypeBox *iref = gf_list_get(meta->item_refs->references, i);
-		if (iref->reference_type!=GF_ISOM_REF_AUXR) continue;
+		if ((iref->reference_type!=GF_ISOM_REF_AUXR) || !iref->reference_count) continue;
 		sai_item_id = iref->to_item_IDs[0];
 		break;
 	}

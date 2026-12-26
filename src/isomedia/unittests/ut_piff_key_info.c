@@ -34,6 +34,7 @@ unittest(piff_default_key_info)
 		0x00010000, GF_TRUE, 0, 0, (u8 *) &key_info, sizeof(key_info));
 	assert_equal(e, GF_OK, "%d");
 	if (e) goto exit;
+	assert_true(gf_isom_is_cenc_media(file, track, desc_index));
 	e = gf_isom_cenc_get_default_info(file, track, desc_index, NULL, &encrypted,
 		NULL, NULL, &returned_key_info, &returned_size);
 	assert_equal(e, GF_OK, "%d");

@@ -2424,7 +2424,6 @@ static void scte35_parse_segmentation_descriptor(FILE *dump, GF_BitStream *bs)
 			for (u8 i=0; i<component_count; i++) {
 				inspect_printf(dump, " componentTag=\"%u\"", gf_bs_read_u8(bs));
 				gf_bs_read_int(bs, 7); //reserved
-				inspect_printf(dump, " componentTag=\"%u\"", gf_bs_read_u8(bs));
 				inspect_printf(dump, " ptsOffset=\""LLU"\"", gf_bs_read_long_int(bs, 33));
 			}
 		}
@@ -3417,7 +3416,7 @@ static void inspect_format_tmcd_internal(const u8 *data, u32 size, u32 tmcd_flag
 		s = gf_bs_read_u8(bs);
 		f = gf_bs_read_u8(bs);
 
-		if (tmcd_fpt && (f > tmcd_fpt))
+		if (tmcd_fpt && (f >= tmcd_fpt))
 			parse_fmt = 2;
 		else if ((m>=60) || (s>=60))
 			parse_fmt = 2;
