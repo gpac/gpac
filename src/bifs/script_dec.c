@@ -37,6 +37,7 @@ typedef struct
 	GF_BitStream *bs;
 	char *string;
 	u32 length;
+u32 string_length;
 	GF_List *identifiers;
 	char *new_line;
 	u32 indent;
@@ -71,13 +72,16 @@ void SFS_GetBoolean(ScriptParser *parser);
 static void SFS_AddString(ScriptParser *parser, char *str)
 {
 	if (!str) return;
-	u32 c_str = (u32) strlen(parser->string);
 	u32 a_str = (u32) strlen(str);
-	if (c_str + a_str >= parser->length) {
-		parser->length = c_str + a_str + PARSER_STEP_ALLOC;
+	if (parser->string_length + a_str >= parser->length) {
+		/* grow geometrically */
+		u32 new_length = parser->length ? parser->length : PARSER_STEP_ALLOC;
+		while (parser->string_length + a_str >= new_length) new_length *= 2;
+		parser->length = new_length;
 		parser->string = (char *)gf_realloc(parser->string, sizeof(char)*parser->length);
 	}
-	gf_strlcat(parser->string, str, parser->length);
+	memcpy(parser->string + parser->string_length, str, a_str + 1);
+	parser->string_length += a_str;
 }
 
 static void SFS_AddInt(ScriptParser *parser, s32 val)
