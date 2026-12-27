@@ -3410,7 +3410,8 @@ static void mpd_print_lang(FILE *out, const char *attVal, const char *attName)
 			s32 res = gf_lang_find(attVal);
 			if (res>0) {
 				const char *lang = gf_lang_get_2cc(res);
-				if (lang) attVal = lang;
+				//keep the 3-letter code for languages with no 2-letter code (zxx, mul, ...)
+				if (lang && lang[0]) attVal = lang;
 			}
 		}
 	}
