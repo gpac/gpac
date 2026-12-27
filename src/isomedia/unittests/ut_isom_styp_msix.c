@@ -10,6 +10,7 @@ Segment (ISO/IEC 23009-1:2019, 6.3.4.4), which shall contain one or more sidx bo
 
 #define UT_STYP_INIT "ut-isom-styp-msix-init.mp4"
 #define UT_STYP_SEG "ut-isom-styp-msix-seg.m4s"
+#define UT_STYP_PREV_SEG "ut-isom-styp-msix-prev.m4s"
 #define UT_STYP_SAMPLE_SIZE 8
 #define UT_STYP_SAMPLE_DUR 1024
 #define UT_STYP_FRAGS 2
@@ -20,6 +21,8 @@ typedef enum {
 	UT_STYP_CLOSE_NO_SIDX = 0,
 	/* gf_isom_close_segment() with a reference track: one sidx for the segment */
 	UT_STYP_CLOSE_SIDX,
+	/* gf_isom_close_segment() with subsegments per sidx, but no reference track and no daisy chain: no sidx */
+	UT_STYP_CLOSE_NO_REF,
 	/* each fragment written with gf_isom_flush_fragments(), as for low latency output: no sidx */
 	UT_STYP_FLUSH,
 } StypSegMode;
@@ -34,18 +37,53 @@ static void defer_free(void *ptr)
 	gf_free(ptr);
 }
 
-/* writes an init segment and one DASH media segment of UT_STYP_FRAGS fragments in its own file */
-static GF_Err write_segment(StypSegMode mode)
+/* writes one DASH media segment of UT_STYP_FRAGS fragments in its own file */
+static GF_Err write_segment(GF_ISOFile *mov, GF_ISOTrackID track_id, u32 desc_index, const char *name, StypSegMode mode, u64 *dts)
+{
+	u8 data[UT_STYP_SAMPLE_SIZE];
+	u64 seg_dts = *dts;
+	u32 i, f;
+	GF_Err e;
+
+	memset(data, 0x55, sizeof(data));
+	e = gf_isom_start_segment(mov, name, GF_FALSE);
+	if (e) return e;
+	for (f=0; f<UT_STYP_FRAGS; f++) {
+		e = gf_isom_start_fragment(mov, GF_ISOM_FRAG_MOOF_FIRST);
+		if (e) return e;
+		e = gf_isom_set_traf_base_media_decode_time(mov, track_id, *dts);
+		if (e) return e;
+		for (i=0; i<UT_STYP_FRAG_SAMPLES; i++) {
+			GF_ISOSample samp = {0};
+			samp.data = data;
+			samp.dataLength = UT_STYP_SAMPLE_SIZE;
+			samp.DTS = *dts;
+			samp.IsRAP = RAP;
+			e = gf_isom_fragment_add_sample(mov, track_id, &samp, desc_index, UT_STYP_SAMPLE_DUR, 0, 0, GF_FALSE);
+			if (e) return e;
+			*dts += UT_STYP_SAMPLE_DUR;
+		}
+		if (mode==UT_STYP_FLUSH) {
+			e = gf_isom_flush_fragments(mov, GF_FALSE);
+			if (e) return e;
+		}
+	}
+	return gf_isom_close_segment(mov,
+		(mode==UT_STYP_CLOSE_SIDX) ? 0 : ((mode==UT_STYP_CLOSE_NO_REF) ? 1 : -1),
+		(mode==UT_STYP_CLOSE_SIDX) ? track_id : 0,
+		seg_dts, 0, *dts, GF_FALSE, GF_FALSE, GF_FALSE, GF_FALSE, 0, NULL, NULL, NULL);
+}
+
+/* writes an init segment and one media segment, after another one with a sidx if after_indexed is set */
+static GF_Err write_segments(StypSegMode mode, Bool after_indexed)
 {
 	GF_ISOFile *mov;
 	GF_GenericSampleDescription desc = {0};
-	u8 data[UT_STYP_SAMPLE_SIZE];
-	u32 track, desc_index = 0, i, f;
+	u32 track, desc_index = 0;
 	GF_ISOTrackID track_id;
 	u64 dts = 0;
 	GF_Err e;
 
-	memset(data, 0x55, sizeof(data));
 	mov = gf_isom_open(UT_STYP_INIT, GF_ISOM_OPEN_WRITE, NULL);
 	if (!mov) return GF_IO_ERR;
 	track = gf_isom_new_track(mov, 0, GF_ISOM_MEDIA_AUDIO, 48000);
@@ -59,33 +97,11 @@ static GF_Err write_segment(StypSegMode mode)
 	e = gf_isom_finalize_for_fragment(mov, 1, GF_TRUE);
 	if (e) goto exit;
 
-	e = gf_isom_start_segment(mov, UT_STYP_SEG, GF_FALSE);
-	if (e) goto exit;
-	for (f=0; f<UT_STYP_FRAGS; f++) {
-		e = gf_isom_start_fragment(mov, GF_ISOM_FRAG_MOOF_FIRST);
+	if (after_indexed) {
+		e = write_segment(mov, track_id, desc_index, UT_STYP_PREV_SEG, UT_STYP_CLOSE_SIDX, &dts);
 		if (e) goto exit;
-		e = gf_isom_set_traf_base_media_decode_time(mov, track_id, dts);
-		if (e) goto exit;
-		for (i=0; i<UT_STYP_FRAG_SAMPLES; i++) {
-			GF_ISOSample samp = {0};
-			samp.data = data;
-			samp.dataLength = UT_STYP_SAMPLE_SIZE;
-			samp.DTS = dts;
-			samp.IsRAP = RAP;
-			e = gf_isom_fragment_add_sample(mov, track_id, &samp, desc_index, UT_STYP_SAMPLE_DUR, 0, 0, GF_FALSE);
-			if (e) goto exit;
-			dts += UT_STYP_SAMPLE_DUR;
-		}
-		if (mode==UT_STYP_FLUSH) {
-			e = gf_isom_flush_fragments(mov, GF_FALSE);
-			if (e) goto exit;
-		}
 	}
-	if (mode==UT_STYP_CLOSE_SIDX) {
-		e = gf_isom_close_segment(mov, 0, track_id, 0, 0, dts, GF_FALSE, GF_FALSE, GF_FALSE, GF_FALSE, 0, NULL, NULL, NULL);
-	} else {
-		e = gf_isom_close_segment(mov, -1, 0, 0, 0, dts, GF_FALSE, GF_FALSE, GF_FALSE, GF_FALSE, 0, NULL, NULL, NULL);
-	}
+	e = write_segment(mov, track_id, desc_index, UT_STYP_SEG, mode, &dts);
 
 exit:
 	if (e) {
@@ -95,19 +111,15 @@ exit:
 	return gf_isom_close(mov);
 }
 
-/* writes a segment, then reads its top-level boxes and the compatible brands of its styp */
-static void check_segment(StypSegMode mode, Bool expect_sidx)
+/* reads the top-level boxes of a segment and the compatible brands of its styp */
+static void check_segment_file(const char *name, Bool expect_sidx)
 {
 	u8 *data = NULL;
 	u32 size = 0, offset = 0, i;
 	u32 nb_styp = 0, nb_sidx = 0, nb_moof = 0, nb_msdh = 0, nb_msix = 0;
 	GF_Err e;
 
-	test_defer(defer_delete_file, UT_STYP_INIT);
-	test_defer(defer_delete_file, UT_STYP_SEG);
-	e = write_segment(mode);
-	assert_equal(e, GF_OK, "%d");
-	e = gf_file_load_data(UT_STYP_SEG, &data, &size);
+	e = gf_file_load_data(name, &data, &size);
 	assert_equal(e, GF_OK, "%d");
 	test_defer(defer_free, data);
 
@@ -143,23 +155,49 @@ static void check_segment(StypSegMode mode, Bool expect_sidx)
 	assert_equal(nb_msix, nb_sidx, "%u");
 }
 
+static void check_segment(StypSegMode mode, Bool after_indexed, Bool expect_sidx)
+{
+	GF_Err e;
+
+	test_defer(defer_delete_file, UT_STYP_INIT);
+	test_defer(defer_delete_file, UT_STYP_SEG);
+	if (after_indexed) test_defer(defer_delete_file, UT_STYP_PREV_SEG);
+	e = write_segments(mode, after_indexed);
+	assert_equal(e, GF_OK, "%d");
+	if (after_indexed) check_segment_file(UT_STYP_PREV_SEG, GF_TRUE);
+	check_segment_file(UT_STYP_SEG, expect_sidx);
+}
+
 unittest(isom_styp_no_msix_without_sidx)
 {
-	check_segment(UT_STYP_CLOSE_NO_SIDX, GF_FALSE);
+	check_segment(UT_STYP_CLOSE_NO_SIDX, GF_FALSE, GF_FALSE);
 }
 
 unittest(isom_styp_msix_with_sidx)
 {
-	check_segment(UT_STYP_CLOSE_SIDX, GF_TRUE);
+	check_segment(UT_STYP_CLOSE_SIDX, GF_FALSE, GF_TRUE);
+}
+
+unittest(isom_styp_no_msix_without_reference_track)
+{
+	check_segment(UT_STYP_CLOSE_NO_REF, GF_FALSE, GF_FALSE);
 }
 
 unittest(isom_styp_no_msix_flush_fragments)
 {
-	check_segment(UT_STYP_FLUSH, GF_FALSE);
+	check_segment(UT_STYP_FLUSH, GF_FALSE, GF_FALSE);
+}
+
+unittest(isom_styp_msix_removed_after_indexed_segment)
+{
+	check_segment(UT_STYP_CLOSE_NO_SIDX, GF_TRUE, GF_FALSE);
+	check_segment(UT_STYP_FLUSH, GF_TRUE, GF_FALSE);
 }
 
 #else
 unittest_disabled(isom_styp_no_msix_without_sidx, "ISO media fragment writing disabled")
 unittest_disabled(isom_styp_msix_with_sidx, "ISO media fragment writing disabled")
+unittest_disabled(isom_styp_no_msix_without_reference_track, "ISO media fragment writing disabled")
 unittest_disabled(isom_styp_no_msix_flush_fragments, "ISO media fragment writing disabled")
+unittest_disabled(isom_styp_msix_removed_after_indexed_segment, "ISO media fragment writing disabled")
 #endif

@@ -1432,9 +1432,10 @@ static GF_Err gf_isom_write_styp(GF_ISOFile *movie, Bool last_segment, Bool has_
 
 		/*modify brands STYP*/
 		if (movie->write_styp==1) {
-			if (movie->use_segments && has_sidx) {
-				/*"msix" brand: this is an indexed DASH media segment (ISO/IEC 23009-1:2019, 6.3.4.4), which requires a sidx*/
-				gf_isom_modify_alternate_brand(movie, GF_ISOM_BRAND_MSIX, GF_TRUE);
+			if (movie->use_segments) {
+				/*"msix" brand: this is an indexed DASH media segment (ISO/IEC 23009-1:2019, 6.3.4.4), which requires a sidx
+				brands are kept from one segment to the next, so remove it if this segment has no sidx*/
+				gf_isom_modify_alternate_brand(movie, GF_ISOM_BRAND_MSIX, has_sidx);
 			}
 			if (last_segment) {
 				/*"lmsg" brand: this is the last DASH Segment*/
@@ -1837,7 +1838,8 @@ GF_Err gf_isom_close_segment(GF_ISOFile *movie, s32 subsegments_per_sidx, GF_ISO
 		if (referenceTrackID) gf_bs_prevent_dispatch(movie->editFileMap->bs, GF_TRUE);
 	}
 
-	e = gf_isom_write_styp(movie, last_segment, no_sidx ? GF_FALSE : GF_TRUE);
+	/*without a reference track, a sidx is only written when daisy-chaining*/
+	e = gf_isom_write_styp(movie, last_segment, (referenceTrackID || (daisy_chain_sidx && !no_sidx)) ? GF_TRUE : GF_FALSE);
 	if (e) goto exit;
 
 	frags_per_subseg = 0;
