@@ -133,8 +133,10 @@ static GF_Err BM_ParseMultipleReplace(GF_BifsDecoder *codec, GF_BitStream *bs, G
 		}
 	} else {
 		flag = gf_bs_read_int(bs, 1);
-		nbBits = gf_get_bit_size(gf_node_get_num_fields_in_mode(node, GF_SG_FIELD_CODING_DEF)-1);
-		while (!flag && (codec->LastError>=0)) {
+		numFields = gf_node_get_num_fields_in_mode(node, GF_SG_FIELD_CODING_DEF); 		
+		nbBits = gf_get_bit_size(numFields-1); 		
+		i= 0;
+		while (!flag && (codec->LastError>=0) && (i<numFields)) {
 			field_ref = gf_bs_read_int(bs, nbBits);
 			e = gf_bifs_get_field_index(node, field_ref, GF_SG_FIELD_CODING_DEF, &fieldind);
 			if (e) goto exit;
@@ -152,8 +154,11 @@ static GF_Err BM_ParseMultipleReplace(GF_BifsDecoder *codec, GF_BitStream *bs, G
 			}
 			e = gf_bifs_dec_field(codec, bs, node, &field, GF_TRUE);
 			if (e) goto exit;
+			i++;
 			flag = gf_bs_read_int(bs, 1);
 		}
+		if (!flag && (codec->LastError>=0))
+				e = GF_NON_COMPLIANT_BITSTREAM;
 	}
 
 
