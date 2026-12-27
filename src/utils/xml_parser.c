@@ -193,6 +193,8 @@ struct _tag_sax_parser
 
 	u32 att_name_start, elt_name_start, elt_name_end, text_start, text_end;
 	u32 text_check_escapes;
+	/*text content is dispatched as found in the document, without resolving built-in entities and character references*/
+	Bool keep_text_escapes;
 
 	GF_XMLAttribute *attrs;
 	GF_XMLSaxAttribute *sax_attrs;
@@ -569,7 +571,7 @@ static void xml_sax_flush_text(GF_SAXParser *parser)
 	/*solve XML built-in entities*/
 //old code commented for ref, we now track escape chars
 //	if (strchr(text, '&') && strchr(text, ';')) {
-	if (parser->text_check_escapes==0x3) {
+	if ((parser->text_check_escapes==0x3) && !parser->keep_text_escapes) {
 		char *xml_text = xml_translate_xml_string(text);
 		if (xml_text) {
 			parser->sax_text_content(parser->sax_cbck, xml_text, (parser->sax_state==SAX_STATE_CDATA) ? GF_TRUE : GF_FALSE);
@@ -2114,6 +2116,7 @@ GF_Err gf_xml_dom_parse(GF_DOMParser *dom, const char *file, gf_xml_sax_progress
 	gf_xml_dom_reset(dom, GF_TRUE);
 	dom->stack = gf_list_new();
 	dom->parser = gf_xml_sax_new(on_dom_node_start, on_dom_node_end, on_dom_text_content, dom);
+	if (dom->parser) dom->parser->keep_text_escapes = dom->keep_valid;
 	dom->OnProgress = OnProgress;
 	dom->cbk = cbk;
 	e = gf_xml_sax_parse_file(dom->parser, file, OnProgress ? dom_on_progress : NULL);
@@ -2133,6 +2136,7 @@ GF_Err gf_xml_dom_parse_string(GF_DOMParser *dom, char *string)
 		gf_xml_dom_reset(dom, GF_TRUE);
 		return GF_OUT_OF_MEM;
 	}
+	dom->parser->keep_text_escapes = dom->keep_valid;
 	e = gf_xml_sax_init(dom->parser, (unsigned char *) string);
 	gf_xml_dom_reset(dom, GF_FALSE);
 	return e<0 ? e : GF_OK;
@@ -2150,6 +2154,7 @@ GF_Err gf_xml_dom_parse_string_len(GF_DOMParser *dom, const void *data, u32 byte
 		gf_xml_dom_reset(dom, GF_TRUE);
 		return GF_OUT_OF_MEM;
 	}
+	dom->parser->keep_text_escapes = dom->keep_valid;
 	e = gf_xml_sax_init_len(dom->parser, (const unsigned char *) data, byte_len);
 	if (!e && (dom->parser->init_bytes_size || dom->parser->has_unicode_byte || dom->parser->has_unicode_high_surrogate)) {
 		dom->parser->sax_state = SAX_STATE_SYNTAX_ERROR;

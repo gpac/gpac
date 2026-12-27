@@ -306,7 +306,8 @@ const char *gf_xml_dom_get_error(GF_DOMParser *parser);
 */
 u32 gf_xml_dom_get_line(GF_DOMParser *parser);
 
-/*! Enable marking all text nodes as already validated , so that re-serializing will skip text string checking
+/*! Enable marking all text nodes as already validated , so that re-serializing will skip text string checking.
+Text nodes are kept as written in the document: built-in entities and character references are not resolved
 \param dom the dom parser
 \return error if any
  */
