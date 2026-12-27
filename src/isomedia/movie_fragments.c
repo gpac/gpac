@@ -1424,7 +1424,7 @@ GF_Err gf_isom_allocate_sidx(GF_ISOFile *movie, s32 subsegs_per_sidx, Bool daisy
 }
 
 
-static GF_Err gf_isom_write_styp(GF_ISOFile *movie, Bool last_segment)
+static GF_Err gf_isom_write_styp(GF_ISOFile *movie, Bool last_segment, Bool has_sidx)
 {
 	/*write STYP if we write to a different file or if we write the last segment*/
 	if (!movie->append_segment && !movie->segment_start && movie->write_styp) {
@@ -1433,8 +1433,9 @@ static GF_Err gf_isom_write_styp(GF_ISOFile *movie, Bool last_segment)
 		/*modify brands STYP*/
 		if (movie->write_styp==1) {
 			if (movie->use_segments) {
-				/*"msix" brand: this is a DASH Initialization Segment*/
-				gf_isom_modify_alternate_brand(movie, GF_ISOM_BRAND_MSIX, GF_TRUE);
+				/*"msix" brand: this is an indexed DASH media segment (ISO/IEC 23009-1:2019, 6.3.4.4), which requires a sidx
+				brands are kept from one segment to the next, so remove it if this segment has no sidx*/
+				gf_isom_modify_alternate_brand(movie, GF_ISOM_BRAND_MSIX, has_sidx);
 			}
 			if (last_segment) {
 				/*"lmsg" brand: this is the last DASH Segment*/
@@ -1496,8 +1497,8 @@ GF_Err gf_isom_flush_fragments(GF_ISOFile *movie, Bool last_segment)
 		movie->editFileMap->bs = gf_bs_new_cbk_buffer(isom_on_block_out, movie, movie->block_buffer, movie->block_buffer_size);
 	}
 
-	/*write styp to file if needed*/
-	e = gf_isom_write_styp(movie, last_segment);
+	/*write styp to file if needed - fragments flushed this way never get a sidx*/
+	e = gf_isom_write_styp(movie, last_segment, GF_FALSE);
 	if (e) goto exit;
 
 	/*write all pending fragments to file*/
@@ -1837,7 +1838,8 @@ GF_Err gf_isom_close_segment(GF_ISOFile *movie, s32 subsegments_per_sidx, GF_ISO
 		if (referenceTrackID) gf_bs_prevent_dispatch(movie->editFileMap->bs, GF_TRUE);
 	}
 
-	e = gf_isom_write_styp(movie, last_segment);
+	/*without a reference track, a sidx is only written when daisy-chaining*/
+	e = gf_isom_write_styp(movie, last_segment, (referenceTrackID || (daisy_chain_sidx && !no_sidx)) ? GF_TRUE : GF_FALSE);
 	if (e) goto exit;
 
 	frags_per_subseg = 0;
