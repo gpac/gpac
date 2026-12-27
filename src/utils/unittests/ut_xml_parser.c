@@ -271,3 +271,26 @@ unittest(xml_dom_parse_gzip_blob)
 	test_skip("zlib disabled");
 #endif // !defined(GPAC_DISABLE_ZLIB)
 }
+
+unittest(xml_dom_passthrough_keeps_escapes)
+{
+	const char *xml = "<p>a &lt; b &amp; c &#233; &#x1F389; d</p>";
+	GF_DOMParser *dom = gf_xml_dom_new();
+	test_defer((void (*)(void *)) gf_xml_dom_del, dom);
+	assert_not_null(dom);
+
+	//escapes are resolved by default, and written again when serializing
+	assert_equal(gf_xml_dom_parse_string(dom, (char *) "<p>a &lt; b &amp; c</p>"), GF_OK, "%d");
+	GF_XMLNode *text = gf_list_get(gf_xml_dom_get_root(dom)->content, 0);
+	assert_equal_str(text->name, "a < b & c");
+	char *str = gf_xml_dom_serialize(gf_xml_dom_get_root(dom), GF_FALSE, GF_FALSE);
+	check_true(str && !strcmp(str, "<p>a &lt; b &amp; c</p>"));
+	gf_free(str);
+
+	//in passthrough mode the serializer does not escape text, which must be kept as is
+	gf_xml_dom_enable_passthrough(dom);
+	assert_equal(gf_xml_dom_parse_string(dom, (char *) xml), GF_OK, "%d");
+	str = gf_xml_dom_serialize(gf_xml_dom_get_root(dom), GF_FALSE, GF_FALSE);
+	check_true(str && !strcmp(str, xml));
+	gf_free(str);
+}
