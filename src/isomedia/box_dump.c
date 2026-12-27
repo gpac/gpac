@@ -3741,6 +3741,26 @@ void dump_ttxt_header(FILE *dump, GF_Tx3gSampleEntryBox *txt_e, u32 def_width, u
 	gf_fprintf(dump, "</TextSampleDescription>\n");
 }
 
+/*writes the first character of a UTF-16 string as UTF-8. Returns the number of UTF-16 code units used, 2 for a surrogate pair*/
+u32 tx3g_dump_char(FILE *dump, const u16 *str, u32 len)
+{
+	char szChar[30];
+	u16 swT[3];
+	const u16 *swz = swT;
+	u32 sl, nb_units = 1;
+	swT[0] = str[0];
+	if ((len>1) && (str[0]>=0xD800) && (str[0]<=0xDBFF) && (str[1]>=0xDC00) && (str[1]<=0xDFFF)) {
+		swT[1] = str[1];
+		nb_units = 2;
+	}
+	swT[nb_units] = 0;
+	sl = gf_utf8_wcstombs(szChar, 30, &swz);
+	if (sl == GF_UTF8_FAIL) sl = 0;
+	szChar[sl] = 0;
+	gf_fprintf(dump, "%s", szChar);
+	return nb_units;
+}
+
 void dump_ttxt_sample(FILE *dump, GF_TextSample *s_txt, u64 ts, u32 timescale, u32 di, Bool box_dump)
 {
 	GF_Box *a;
@@ -3820,6 +3840,9 @@ void dump_ttxt_sample(FILE *dump, GF_TextSample *s_txt, u64 ts, u32 timescale, u
 					default:
 						if (utf16Line[j] < 128) {
 							gf_fprintf(dump, "%c", (u8) utf16Line[j]);
+						} else if ((utf16Line[j]>=0xD800) && (utf16Line[j]<=0xDBFF)) {
+							//a surrogate is not a valid character reference in XML, write the character
+							if (tx3g_dump_char(dump, utf16Line+j, len-j) == 2) j++;
 						} else {
 							gf_fprintf(dump, "&#%d;", utf16Line[j]);
 						}
@@ -4124,16 +4147,11 @@ GF_Err dump_ttxt_sample_srt(FILE *dump, GF_TextSample *txt, GF_Tx3gSampleEntryBo
 		}
 
 		if (!is_new_line) {
-			u32 sl;
-			char szChar[30];
-			s16 swT[2], *swz;
-			swT[0] = utf16_buf[j];
-			swT[1] = 0;
-			swz= (s16 *)swT;
-			sl = gf_utf8_wcstombs(szChar, 30, (const unsigned short **) &swz);
-			if (sl == GF_UTF8_FAIL) sl=0;
-			szChar[sl]=0;
-			gf_fprintf(dump, "%s", szChar);
+			//a surrogate pair counts for two characters in style offsets
+			if (tx3g_dump_char(dump, utf16_buf+j, len-j) == 2) {
+				j++;
+				char_num++;
+			}
 		}
 		char_num++;
 	}

@@ -224,6 +224,7 @@ static void tx3gmx_write_config(TX3GMxCtx *ctx)
 
 //from libisomedia box_dump.c
 void dump_ttxt_sample(FILE *dump, GF_TextSample *s_txt, u64 ts, u32 timescale, u32 di, Bool box_dump);
+u32 tx3g_dump_char(FILE *dump, const u16 *str, u32 len);
 char *tx3g_format_time(u64 ts, u32 timescale, char *szDur, Bool is_srt);
 GF_Err dump_ttxt_sample_srt(FILE *dump, GF_TextSample *txt, GF_Tx3gSampleEntryBox *txtd, Bool vtt_dump);
 
@@ -398,16 +399,11 @@ static GF_Err dump_ttxt_sample_ttml(TX3GMxCtx *ctx, FILE *dump, GF_TextSample *t
 		} else if (utf16Line[j]=='\n') {
 			gf_fprintf(dump, "<br/>");
 		} else {
-			u32 sl;
-			char szChar[30];
-			s16 swT[2], *swz;
-			swT[0] = utf16Line[j];
-			swT[1] = 0;
-			swz= (s16 *)swT;
-			sl = gf_utf8_wcstombs(szChar, 30, (const unsigned short **) &swz);
-			if (sl == GF_UTF8_FAIL) sl=0;
-			szChar[sl]=0;
-			gf_fprintf(dump, "%s", szChar);
+			//a surrogate pair counts for two characters in style offsets
+			if (tx3g_dump_char(dump, utf16Line+j, len-j) == 2) {
+				j++;
+				char_num++;
+			}
 		}
 		char_num++;
 	}
