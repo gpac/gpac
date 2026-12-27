@@ -115,7 +115,7 @@ static void av_apply(FormStack *st, u32 *group_idx, u32 count);
 static void form_apply(FormStack *st, const char *constraint, u32 *group_idx, u32 count)
 {
 	Float val;
-	if (!constraint || !strlen(constraint)) return;
+	if (!constraint || !strlen(constraint) || !count) return;
 
 	/*SHin*/
 	if (!strnicmp(constraint, "SHin", 4)) {
