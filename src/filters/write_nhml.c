@@ -338,11 +338,27 @@ GF_Err nhmldump_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_remo
 	return GF_OK;
 }
 
+static void nhmldump_write_str(GF_BitStream *bs, const char *str)
+{
+	if (str && str[0]) {
+		gf_bs_write_data(bs, str, (u32) strlen(str));
+	}
+}
+
+static void nhmldump_write_attr_str(GF_BitStream *bs, const char *name, const char *val)
+{
+	if (!name || !val) return;
+	nhmldump_write_str(bs, name);
+	gf_bs_write_data(bs, "=\"", 2);
+	nhmldump_write_str(bs, val);
+	gf_bs_write_data(bs, "\" ", 2);
+}
+
 #define NHML_PRINT_4CC(_code, _pname, _name) \
 		if (_code) p = gf_filter_pid_get_property(ctx->ipid, _code); \
 		else p = gf_filter_pid_get_property_str(ctx->ipid, _pname); \
 		if (p) { \
-			sprintf(nhml, "%s=\"%s\" ", _name, gf_4cc_to_str(p->value.uint)); \
+			snprintf(nhml, sizeof(nhml), "%s=\"%s\" ", _name, gf_4cc_to_str(p->value.uint)); \
 			gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml)); \
 		}
 
@@ -350,16 +366,15 @@ GF_Err nhmldump_configure_pid(GF_Filter *filter, GF_FilterPid *pid, Bool is_remo
 		if (_code) p = gf_filter_pid_get_property(ctx->ipid, _code); \
 		else p = gf_filter_pid_get_property_str(ctx->ipid, _pname); \
 		if (p) { \
-			sprintf(nhml, "%s=\"%d\" ", _name, p->value.uint); \
+			snprintf(nhml, sizeof(nhml), "%s=\"%d\" ", _name, p->value.uint); \
 			gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml)); \
 		}
 
 #define NHML_PRINT_STRING(_code, _pname, _name) \
 		if (_code) p = gf_filter_pid_get_property(ctx->ipid, _code); \
 		else p = gf_filter_pid_get_property_str(ctx->ipid, _pname); \
-		if (p) { \
-			sprintf(nhml, "%s=\"%s\" ", _name, p->value.string); \
-			gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml)); \
+		if (p && p->value.string) { \
+			nhmldump_write_attr_str(ctx->bs_w, _name, p->value.string); \
 		}
 
 
@@ -481,8 +496,7 @@ static GF_Err nhmldump_send_header(GF_NHMLDumpCtx *ctx)
 
 	//send DCD
 	if (ctx->opid_info) {
-		sprintf(nhml, "specificInfoFile=\"%s\" ", nhmldump_get_resolved_basename(ctx->ipid, ctx->info_file, szTempName) );
-		gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
+		nhmldump_write_attr_str(ctx->bs_w, "specificInfoFile", nhmldump_get_resolved_basename(ctx->ipid, ctx->info_file, szTempName));
 
 		dst_pck = gf_filter_pck_new_shared(ctx->opid_info, ctx->dcfg, ctx->dcfg_size, NULL);
 		if (dst_pck) {
@@ -495,7 +509,7 @@ static GF_Err nhmldump_send_header(GF_NHMLDumpCtx *ctx)
 	NHML_PRINT_STRING(0, "meta:encoding", "encoding")
 	NHML_PRINT_STRING(0, "meta:contentEncoding", "content_encoding")
 	ctx->uncompress = GF_FALSE;
-	if (p) {
+	if (p && p->value.string) {
 		if (!strcmp(p->value.string, "deflate")) ctx->uncompress = GF_TRUE;
 		else {
 			GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[NHMLMx] content_encoding %s not supported\n", p->value.string ));
@@ -503,8 +517,7 @@ static GF_Err nhmldump_send_header(GF_NHMLDumpCtx *ctx)
 	}
 
 	if (ctx->opid_mdia) {
-		sprintf(nhml, "baseMediaFile=\"%s\" ", nhmldump_get_resolved_basename(ctx->ipid, ctx->media_file, szTempName) );
-		gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
+		nhmldump_write_attr_str(ctx->bs_w, "baseMediaFile", nhmldump_get_resolved_basename(ctx->ipid, ctx->media_file, szTempName));
 	}
 	sprintf(nhml, ">\n");
 	gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
@@ -653,35 +666,35 @@ static GF_Err nhmldump_send_dims(GF_NHMLDumpCtx *ctx, char *data, u32 data_size,
 static void nhmldump_pck_property(GF_NHMLDumpCtx *ctx, u32 p4cc, const char *pname, const GF_PropertyValue *att)
 {
 	u32 i;
-	char nhml[1024];
+	char nhml[64];
 	char pval[GF_PROP_DUMP_ARG_SIZE];
 	if (!pname) pname = gf_props_4cc_get_name(p4cc);
 
-	sprintf(nhml, "<P %s=\"", pname ? pname : gf_4cc_to_str(p4cc));
-	gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
+	gf_bs_write_data(ctx->bs_w, "<P ", 3);
+	nhmldump_write_str(ctx->bs_w, pname ? pname : gf_4cc_to_str(p4cc));
+	gf_bs_write_data(ctx->bs_w, "=\"", 2);
 
 	switch (att->type) {
 	case GF_PROP_DATA:
 	case GF_PROP_CONST_DATA:
 	case GF_PROP_DATA_NO_COPY:
-		sprintf(nhml, "0x");
-		gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
+		gf_bs_write_data(ctx->bs_w, "0x", 2);
 		for (i=0; i<att->value.data.size; i++) {
-			sprintf(nhml, "%02X", (unsigned char) att->value.data.ptr[i]);
+			snprintf(nhml, sizeof(nhml), "%02X", (unsigned char) att->value.data.ptr[i]);
 			gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
 		}
-		nhml[0] = 0;
 		break;
 	default:
-		sprintf(nhml, "%s", gf_props_dump_val(att, pval, GF_PROP_DUMP_DATA_NONE, NULL) );
+		nhmldump_write_str(ctx->bs_w, gf_props_dump_val(att, pval, GF_PROP_DUMP_DATA_NONE, NULL));
 		break;
 	}
-	gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
-	if (p4cc)
-		sprintf(nhml, "\"/>\n");
-	else
-		sprintf(nhml, "\" type=\"%s\"/>\n", gf_props_get_type_name(att->type));
-	gf_bs_write_data(ctx->bs_w, nhml, (u32) strlen(nhml));
+	if (p4cc) {
+		gf_bs_write_data(ctx->bs_w, "\"/>\n", 4);
+	} else {
+		gf_bs_write_data(ctx->bs_w, "\" type=\"", 8);
+		nhmldump_write_str(ctx->bs_w, gf_props_get_type_name(att->type));
+		gf_bs_write_data(ctx->bs_w, "\"/>\n", 4);
+	}
 }
 
 static GF_Err nhmldump_send_frame(GF_NHMLDumpCtx *ctx, char *data, u32 data_size, GF_FilterPacket *pck)
