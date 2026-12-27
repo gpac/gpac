@@ -254,6 +254,69 @@ unittest(dasher_scte35_mpd_scale_and_no_duplicate_boundary)
     assert_false(dasher_scte35_transition_at_segment(100, 101, GF_TRUE, 100));
     assert_true(dasher_scte35_transition_at_segment(10, 12, GF_FALSE, 0));
 }
+
+//utcs prefixes are stripped in any order, each one once
+unittest(dasher_utcs_url)
+{
+	static const struct {
+		const char *utcs, *url;
+		Bool is_xsd, is_local;
+	} cases[] = {
+		{"https://example.com/time", "https://example.com/time", GF_FALSE, GF_FALSE},
+		{"inband", "inband", GF_FALSE, GF_FALSE},
+		{"xsd@https://example.com/time", "https://example.com/time", GF_TRUE, GF_FALSE},
+		{"local@https://example.com/time", "https://example.com/time", GF_FALSE, GF_TRUE},
+		{"xsd@local@https://example.com/time", "https://example.com/time", GF_TRUE, GF_TRUE},
+		{"local@xsd@https://example.com/time", "https://example.com/time", GF_TRUE, GF_TRUE},
+		{"local@local@https://example.com/time", "local@https://example.com/time", GF_FALSE, GF_TRUE}, /* repeated prefix is part of the URL */
+		{"xsd@local@xsd@https://example.com/time", "xsd@https://example.com/time", GF_TRUE, GF_TRUE},
+		{"local@", "", GF_FALSE, GF_TRUE},
+		{"https://example.com/local@time", "https://example.com/local@time", GF_FALSE, GF_FALSE} /* not a prefix */
+	};
+
+	u32 i;
+	for (i=0; i<GF_ARRAY_LENGTH(cases); i++) {
+		Bool is_xsd = GF_FALSE, is_local = GF_FALSE;
+		const char *url = dasher_utcs_url(cases[i].utcs, &is_xsd, &is_local);
+		assert_equal_str(url, cases[i].url);
+		assert_equal(is_xsd, cases[i].is_xsd, "%u");
+		assert_equal(is_local, cases[i].is_local, "%u");
+		assert_equal_str(dasher_utcs_url(cases[i].utcs, NULL, NULL), cases[i].url);
+	}
+}
+
+//local@ selects the UTCTiming scheme without a download session, and needs a URL
+unittest(dasher_utcs_local_no_fetch)
+{
+	static const struct {
+		const char *utcs;
+		DasherUTCTimingType expected;
+	} cases[] = {
+		{"local@https://example.com/time", DASHER_UTCREF_ISO},
+		{"xsd@local@https://example.com/time", DASHER_UTCREF_XSDATE},
+		{"local@xsd@https://example.com/time", DASHER_UTCREF_XSDATE},
+		{"inband", DASHER_UTCREF_INBAND},
+		{"local@", DASHER_UTCREF_NONE}, /* no URL to signal */
+		{"xsd@local@", DASHER_UTCREF_NONE},
+		{"local@xsd@", DASHER_UTCREF_NONE}
+	};
+
+	u32 i;
+	u32 log_level = gf_log_get_tool_level(GF_LOG_DASH);
+	gf_log_set_tool_level(GF_LOG_DASH, GF_LOG_QUIET);
+	for (i=0; i<GF_ARRAY_LENGTH(cases); i++) {
+		GF_DasherCtx ctx = {0};
+		ctx.utcs = (char *) cases[i].utcs;
+		//no filter: these values must not reach the download manager
+		dasher_init_utc(NULL, &ctx);
+		check_true(ctx.utc_initialized);
+#ifdef GPAC_USE_DOWNLOADER
+		check_true(ctx.utc_sess == NULL);
+#endif
+		check_true(ctx.utc_timing_type == cases[i].expected);
+	}
+	gf_log_set_tool_level(GF_LOG_DASH, (GF_LOG_Level) log_level);
+}
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -263,4 +326,6 @@ unittest_disabled(dasher_ssai_common_cut_clock_and_audio_sample_tolerance, "DASH
 unittest_disabled(dasher_scte35_live_history_bounded_and_stale_replay, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_f16_independent_rendition_origins, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segmenter disabled")
+unittest_disabled(dasher_utcs_url, "DASH segmenter disabled")
+unittest_disabled(dasher_utcs_local_no_fetch, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER

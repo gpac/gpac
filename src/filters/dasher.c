@@ -7359,6 +7359,21 @@ static u32 dasher_period_count(GF_List *streams_in /*GF_DashStream*/)
 	return nb_periods;
 }
 
+//strips the prefixes of utcs, in any order: xsd@ signals the xsDateTime scheme rather than ISO, local@ signals the
+//URL without fetching it, using the local clock
+static const char *dasher_utcs_url(const char *utcs, Bool *is_xsd, Bool *is_local)
+{
+	Bool xsd = GF_FALSE, local = GF_FALSE;
+	while (1) {
+		if (!xsd && !strncmp(utcs, "xsd@", 4)) { xsd = GF_TRUE; utcs += 4; }
+		else if (!local && !strncmp(utcs, "local@", 6)) { local = GF_TRUE; utcs += 6; }
+		else break;
+	}
+	if (is_xsd) *is_xsd = xsd;
+	if (is_local) *is_local = local;
+	return utcs;
+}
+
 static void dasher_init_utc(GF_Filter *filter, GF_DasherCtx *ctx)
 {
 	u8 *data=NULL;
@@ -7377,14 +7392,23 @@ static void dasher_init_utc(GF_Filter *filter, GF_DasherCtx *ctx)
 	if (!ctx->utcs) {
 		return;
 	}
-	url = ctx->utcs;
-	if (!strncmp(url, "xsd@", 4)) {
+	Bool is_xsd, is_local;
+	url = (char *) dasher_utcs_url(ctx->utcs, &is_xsd, &is_local);
+	if (is_xsd) {
 		def_type = DASHER_UTCREF_XSDATE;
-		url += 4;
 	}
 
 	if (!strcmp(ctx->utcs, "inband")) {
 		ctx->utc_timing_type = DASHER_UTCREF_INBAND;
+		return;
+	}
+	//the time source is signaled only, for instance a path on the origin serving the MPD, which shares this clock
+	if (is_local) {
+		if (!url[0]) {
+			GF_LOG(GF_LOG_ERROR, GF_LOG_DASH, ("[DASH] Invalid UTC source %s: no URL after the prefix - local clock will be used and no UTCTiming signaled\n", ctx->utcs));
+			return;
+		}
+		ctx->utc_timing_type = def_type ? def_type : DASHER_UTCREF_ISO;
 		return;
 	}
 #ifndef GPAC_USE_DOWNLOADER
@@ -8329,8 +8353,7 @@ static GF_Err dasher_setup_period(GF_Filter *filter, GF_DasherCtx *ctx, GF_DashS
 			if (!gf_list_count(ctx->mpd->utc_timings) ) {
 				Bool dashif_ok = GF_FALSE;
 				GF_MPD_Descriptor *utc_t;
-				char *url = ctx->utcs;
-				if (!strncmp(url, "xsd@", 4)) url += 4;
+				const char *url = dasher_utcs_url(ctx->utcs, NULL, NULL);
 
 				GF_SAFEALLOC(utc_t, GF_MPD_Descriptor);
 				utc_t->value = gf_strdup(url);
@@ -12975,7 +12998,7 @@ static const GF_FilterArgs DasherArgs[] =
 	"- when using subdur and context, only generate segments from the past up to live edge\n"
 	"- otherwise in dynamic mode without context, do not generate segments ahead of time", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT},
 	{ OFFS(scope_deps), "scope PID dependencies to be within source. If disabled, PID dependencies will be checked across all input PIDs regardless of their sources", GF_PROP_BOOL, "true", NULL, GF_FS_ARG_HINT_EXPERT},
-	{ OFFS(utcs), "URL to use as time server / UTCTiming source. Special value `inband` enables inband UTC (same as publishTime), special prefix `xsd@` uses xsDateTime schemeURI rather than ISO", GF_PROP_STRING, NULL, NULL, GF_FS_ARG_HINT_EXPERT},
+	{ OFFS(utcs), "URL to use as time server / UTCTiming source. Special value `inband` enables inband UTC (same as publishTime), special prefix `xsd@` uses xsDateTime schemeURI rather than ISO, special prefix `local@` signals the URL without fetching it and uses the local clock", GF_PROP_STRING, NULL, NULL, GF_FS_ARG_HINT_EXPERT},
 	{ OFFS(sflush), "segment flush mode - see filter help:\n"
 	"- off: no specific actions\n"
 	"- single: force generating a single segment for each input\n"
@@ -13205,6 +13228,8 @@ GF_FilterRegister DasherRegister = {
 "This will use the local clock and insert in the MPD a UTCTiming descriptor containing the local clock.\n"
 "EX [opts]::utcs=http://time.akamai.com[::opts]\n"
 "This will fetch time from `http://time.akamai.com`, use it as the UTC reference for segment generation and insert in the MPD a UTCTiming descriptor containing the time server URL.\n"
+"EX [opts]::utcs=local@https://example.com/time[::opts]\n"
+"This will use the local clock and insert in the MPD a UTCTiming descriptor containing `https://example.com/time` without fetching it, for a time source that shares the clock of the host running the dasher, such as one served by the same origin as the MPD.\n"
 "Note: if not set as a global option using `--utcs=`, you must escape the url using double `::` or use other separators.\n"
 "\n"
 "## Cue-driven segmentation\n"
