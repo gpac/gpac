@@ -136,6 +136,54 @@ unittest(stts_remove_multiple_runs)
 #endif
 }
 
+unittest(stts_purge_keeps_last_duration)
+{
+#if !defined(GPAC_DISABLE_ISOM) \
+    && (!defined(GPAC_DISABLE_ISOM_WRITE) || !defined(GPAC_DISABLE_ISOM_FRAGMENTS))
+	/* The last sample lasts until the next fragment, after a gap in the stream. */
+	GF_SttsEntry entries[4] = {
+		{ .sampleCount = 5, .sampleDelta = 10 },
+		{ .sampleCount = 1, .sampleDelta = 70 },
+	};
+	GF_TimeToSampleBox stts = { .nb_entries = 2, .alloc_size = 4, .entries = entries };
+	GF_SampleSizeBox stsz = { .sampleCount = 6 };
+	GF_SampleTableBox stbl = { .TimeToSample = &stts, .SampleSize = &stsz };
+	GF_Err e = stbl_RemoveDTS(&stbl, 1, 3, 0);
+
+	assert_equal(e, GF_OK, "%d");
+	assert_equal(stts.cumulated_start_dts, (u64)30, LLU);
+	assert_equal(stts.nb_entries, 2, "%u");
+	assert_equal(entries[0].sampleCount, 2, "%u");
+	assert_equal(entries[0].sampleDelta, 10, "%u");
+	assert_equal(entries[1].sampleCount, 1, "%u");
+	assert_equal(entries[1].sampleDelta, 70, "%u");
+#endif
+}
+
+unittest(stts_purge_keeps_null_last_duration)
+{
+#if !defined(GPAC_DISABLE_ISOM) \
+    && (!defined(GPAC_DISABLE_ISOM_WRITE) || !defined(GPAC_DISABLE_ISOM_FRAGMENTS))
+	/* The last sample of a fragment may have no duration until the next fragment is merged. */
+	GF_SttsEntry entries[4] = {
+		{ .sampleCount = 5, .sampleDelta = 10 },
+		{ .sampleCount = 1, .sampleDelta = 0 },
+	};
+	GF_TimeToSampleBox stts = { .nb_entries = 2, .alloc_size = 4, .entries = entries };
+	GF_SampleSizeBox stsz = { .sampleCount = 6 };
+	GF_SampleTableBox stbl = { .TimeToSample = &stts, .SampleSize = &stsz };
+	GF_Err e = stbl_RemoveDTS(&stbl, 1, 3, 0);
+
+	assert_equal(e, GF_OK, "%d");
+	assert_equal(stts.cumulated_start_dts, (u64)30, LLU);
+	assert_equal(stts.nb_entries, 2, "%u");
+	assert_equal(entries[0].sampleCount, 2, "%u");
+	assert_equal(entries[0].sampleDelta, 10, "%u");
+	assert_equal(entries[1].sampleCount, 1, "%u");
+	assert_equal(entries[1].sampleDelta, 0, "%u");
+#endif
+}
+
 unittest(stts_remove_invalid_range)
 {
 #if !defined(GPAC_DISABLE_ISOM) \
