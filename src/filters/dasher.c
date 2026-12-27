@@ -5506,7 +5506,7 @@ static void dasher_set_tsb_first_entry(GF_MPD_Representation *rep, GF_MPD_Adapta
 	}
 }
 
-static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_MPD_AdaptationSet *owned_set, u32 mpd_timescale, Double max_ptime, GF_DashStream *active_ds)
+static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_MPD_AdaptationSet *owned_set, u32 mpd_timescale, Double max_ptime, Bool keep_last, GF_DashStream *active_ds)
 {
 	//get a target for file delete events
 	GF_DashStream *target_ds = active_ds;
@@ -5526,6 +5526,12 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 		}
 		/*not yet flushed*/
 		else if (active_ds && gf_list_find(active_ds->pending_segment_states, sctx)>=0) {
+			keep_seg = GF_TRUE;
+		}
+		//past period not yet out of the timeshift buffer: keep the last segment of each representation.
+		//Representations do not end at the same time, and purging each on its own leaves the one ending first
+		//with an empty SegmentTimeline (or SegmentList) until the last segment of the others expires
+		else if (keep_last && !gf_list_get(rep->state_seg_list, state_idx+1)) {
 			keep_seg = GF_TRUE;
 		} else {
 			time = (Double) sctx->time;
@@ -5665,8 +5671,12 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 		max_ptime /= 1000;
 		//we add half a bit to force purging last seg
 		max_ptime += 0.2;
-		if (min_valid_mpd_time_prev < max_ptime)
+		//the period is out of the timeshift buffer once the buffer starts after its end
+		Bool keep_last = GF_FALSE;
+		if (min_valid_mpd_time_prev < max_ptime) {
 			max_ptime = min_valid_mpd_time_prev;
+			keep_last = GF_TRUE;
+		}
 
 		u32 j=0;
 		GF_MPD_AdaptationSet *set;
@@ -5683,7 +5693,7 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 				}
 				if (!mpd_timescale) mpd_timescale = 1;
 
-				dasher_purge_rep(ctx, rep, set, mpd_timescale, max_ptime, NULL);
+				dasher_purge_rep(ctx, rep, set, mpd_timescale, max_ptime, keep_last, NULL);
 
 				//with keep_segs, expired segment contexts are kept in the list but are no longer serializable
 				if (gf_list_count(rep->state_seg_list) > (ctx->keep_segs ? rep->tsb_first_entry : 0))
@@ -5717,7 +5727,7 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 		if (min_valid_mpd_time_current < max_ptime)
 			max_ptime = min_valid_mpd_time_current;
 
-		dasher_purge_rep(ctx, ds->rep, ds->owns_set ? ds->set : NULL, ds->mpd_timescale, max_ptime, ds);
+		dasher_purge_rep(ctx, ds->rep, ds->owns_set ? ds->set : NULL, ds->mpd_timescale, max_ptime, GF_FALSE, ds);
 
 		if (max_rem_dur < ds->dur_purged*1000) max_rem_dur = (u64) (ds->dur_purged * 1000);
 		//final flush to static of live session: update start number
