@@ -135,7 +135,7 @@ static GF_Err BM_ParseMultipleReplace(GF_BifsDecoder *codec, GF_BitStream *bs, G
 		flag = gf_bs_read_int(bs, 1);
 		numFields = gf_node_get_num_fields_in_mode(node, GF_SG_FIELD_CODING_DEF); 		
 		nbBits = gf_get_bit_size(numFields-1); 		
-		i= 0;
+		i = 0;
 		while (!flag && (codec->LastError>=0) && (i<numFields)) {
 			field_ref = gf_bs_read_int(bs, nbBits);
 			e = gf_bifs_get_field_index(node, field_ref, GF_SG_FIELD_CODING_DEF, &fieldind);
