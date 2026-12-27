@@ -529,7 +529,10 @@ static void sv_apply(FormStack *st, Fixed space, u32 *group_idx, u32 count)
 		b = &fgb->final;
 		inter_space = b->y - t->y;
 		if (group_idx[0]!=0) inter_space -= t->height;
-		for (i=1; i<count-1; i++) tot_len += form_get_group(st, group_idx[i])->final.height;
+		for (i=1; i<count-1; i++) {
+			FormGroup *fgi = form_get_group(st, group_idx[i]);
+			if (fgi) tot_len += fgi->final.height;
+		}
 		inter_space -= tot_len;
 		inter_space /= count-1;
 	}
@@ -537,12 +540,16 @@ static void sv_apply(FormStack *st, Fixed space, u32 *group_idx, u32 count)
 	k = count-1;
 	if (space > -1) k += 1;
 	for (i=1; i<k; i++) {
+		FormGroup *fgi, *fgprev;
 		if (group_idx[i] == 0) continue;
-		form_get_group(st, group_idx[i])->final.y = form_get_group(st, group_idx[i-1])->final.y - inter_space;
+		fgprev = form_get_group(st, group_idx[i-1]);
+		fgi = form_get_group(st, group_idx[i]);
+		if (!fgprev || !fgi) continue;
+		fgi->final.y = fgprev->final.y - inter_space;
 		if (group_idx[i-1] != 0) {
-			form_get_group(st, group_idx[i])->final.y -= form_get_group(st, group_idx[i-1])->final.height;
+			fgi->final.y -= fgprev->final.height;
 		}
-		fg_update_bounds(form_get_group(st, group_idx[i]));
+		fg_update_bounds(fgi);
 	}
 }
 
