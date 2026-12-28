@@ -6559,6 +6559,28 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 		}
 
 		pck = gf_filter_pid_get_packet(tkw->ipid);
+		//configuration not known when setting up the movie: no track was created in the file, so the packets cannot be written
+		if (!tkw->track_num && !tkw->is_item) {
+			Bool ignore = (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) ? GF_TRUE : GF_FALSE;
+			while (pck) {
+				ignore = GF_TRUE;
+				gf_filter_pid_drop_packet(tkw->ipid);
+				pck = gf_filter_pid_get_packet(tkw->ipid);
+				//the configuration came with a later packet and the track is now created, redo the initial timing
+				if (tkw->track_num) return GF_OK;
+			}
+			if (!ignore) return GF_OK;
+
+			GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MP4Mux] PID %s configuration not known when setting up the movie, ignoring PID\n", gf_filter_pid_get_name(tkw->ipid)));
+			//a later configuration of the PID is still notified, and will request a new muxer
+			gf_filter_pid_set_discard(tkw->ipid, GF_TRUE);
+			gf_filter_pid_set_udta(tkw->ipid, NULL);
+			gf_list_rem(ctx->tracks, i);
+			mp4_mux_track_writer_del(tkw);
+			i--;
+			count--;
+			continue;
+		}
 		if (!pck) {
 			//do not setup the movie on a flush EOS - doing so could risk setting up a movie fragments with wrong defaults
 			if (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) {
@@ -6605,6 +6627,11 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 		if (tkw->codecid==GF_CODECID_HEVC)
 			traf_inherit_base_id = tkw->track_id;
 #endif
+	}
+	//no PID left to write
+	if (!count) {
+		if (ctx->opid) gf_filter_pid_set_eos(ctx->opid);
+		return GF_EOS;
 	}
 	//box patches freeze the moov order so set the order before applying the patches!
 	ctx->file->moov->mvex_after_traks = ctx->mvex;
