@@ -55,6 +55,7 @@ void meta_reset(GF_Box *s)
 	ptr->item_refs = NULL;
 	ptr->item_props = NULL;
 	ptr->groups_list = NULL;
+	ptr->keys = NULL;
 }
 
 void meta_box_del(GF_Box *s)
