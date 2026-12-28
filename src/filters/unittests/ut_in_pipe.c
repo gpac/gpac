@@ -2,23 +2,36 @@
 #include <gpac/filters.h>
 #include <gpac/thread.h>
 
-#if !defined(GPAC_DISABLE_PIN) && !defined(WIN32) && !defined(GPAC_CONFIG_EMSCRIPTEN)
+//the pipe is fed from a second thread
+#if !defined(GPAC_DISABLE_PIN) && !defined(GPAC_DISABLE_THREADS) && !defined(WIN32) && !defined(GPAC_CONFIG_EMSCRIPTEN)
+#define PIN_STDIN_UT
 #include <unistd.h>
 
-#define STDIN_UT_DATA "0123456789"
+//data written to stdin, then a pause before the next write or before closing
+typedef struct {
+	const char *data;
+	u32 size, pause_ms;
+} StdinWrite;
 
 static struct {
 	int writer;
+	const StdinWrite *writes;
+	u32 nb_writes;
 	u32 received, before_close;
-	volatile u32 closed;
-	char data[64];
+	u32 closed;
+	Bool is_mp4;
+	char data[6000];
 } stdin_test;
 
-//keeps the pipe open for a second after the data was written, then closes it
-static u32 stdin_ut_close(void *par)
+static u32 stdin_ut_write(void *par)
 {
-	gf_sleep(1000);
-	stdin_test.closed = 1;
+	u32 i;
+	for (i=0; i<stdin_test.nb_writes; i++) {
+		const StdinWrite *w = &stdin_test.writes[i];
+		if (write(stdin_test.writer, w->data, w->size) != (ssize_t) w->size) break;
+		if (w->pause_ms) gf_sleep(w->pause_ms);
+	}
+	safe_int_inc(&stdin_test.closed);
 	close(stdin_test.writer);
 	return 0;
 }
@@ -26,7 +39,10 @@ static u32 stdin_ut_close(void *par)
 static GF_Err stdin_ut_configure(GF_Filter *filter, GF_FilterPid *pid, Bool remove)
 {
 	GF_FilterEvent evt;
+	const GF_PropertyValue *p;
 	if (remove) return GF_OK;
+	p = gf_filter_pid_get_property(pid, GF_PROP_PID_MIME);
+	stdin_test.is_mp4 = (p && p->value.string && !strcmp(p->value.string, "video/mp4")) ? GF_TRUE : GF_FALSE;
 	GF_FEVT_INIT(evt, GF_FEVT_PLAY, pid);
 	gf_filter_pid_send_event(pid, &evt);
 	return GF_OK;
@@ -43,7 +59,7 @@ static GF_Err stdin_ut_process(GF_Filter *filter)
 	if (stdin_test.received + size <= sizeof(stdin_test.data))
 		memcpy(stdin_test.data + stdin_test.received, data, size);
 	stdin_test.received += size;
-	if (!stdin_test.closed)
+	if (!safe_int_add(&stdin_test.closed, 0))
 		stdin_test.before_close += size;
 	gf_filter_pid_drop_packet(pid);
 	return GF_OK;
@@ -57,10 +73,9 @@ static const GF_FilterRegister stdin_ut_sink = {
 	.configure_pid = stdin_ut_configure, .process = stdin_ut_process
 };
 
-static void stdin_ut_session(const char *source)
+static void stdin_ut_session(const char *source, const StdinWrite *writes, u32 nb_writes, const char *expected, u32 expected_size)
 {
 	int fds[2], saved = dup(STDIN_FILENO);
-	u32 size = (u32) strlen(STDIN_UT_DATA);
 	GF_Err e;
 	GF_Filter *src, *sink;
 	GF_Thread *th = gf_th_new("stdin_ut");
@@ -71,7 +86,8 @@ static void stdin_ut_session(const char *source)
 	dup2(fds[0], STDIN_FILENO);
 	close(fds[0]);
 	stdin_test.writer = fds[1];
-	assert_equal((u32) write(fds[1], STDIN_UT_DATA, size), size, "%u");
+	stdin_test.writes = writes;
+	stdin_test.nb_writes = nb_writes;
 
 	gf_fs_add_filter_register(session, &stdin_ut_sink);
 	src = gf_fs_load_source(session, source, NULL, NULL, &e);
@@ -79,7 +95,7 @@ static void stdin_ut_session(const char *source)
 	sink = gf_fs_load_filter(session, "stdin_ut_sink", &e);
 	assert_equal(e, GF_OK, "%d");
 	assert_equal(gf_filter_set_source(sink, src, NULL), GF_OK, "%d");
-	gf_th_run(th, stdin_ut_close, NULL);
+	gf_th_run(th, stdin_ut_write, NULL);
 	gf_fs_run(session);
 	gf_fs_del(session);
 	gf_th_del(th);
@@ -91,21 +107,61 @@ static void stdin_ut_session(const char *source)
 		close(STDIN_FILENO);
 	}
 	clearerr(stdin);
-	assert_equal(stdin_test.received, size, "%u");
-	assert_equal_mem(stdin_test.data, STDIN_UT_DATA, size);
+	assert_equal(stdin_test.received, expected_size, "%u");
+	assert_equal_mem(stdin_test.data, expected, expected_size);
 }
 #endif
 
 //data shorter than the block size is sent while the other end of the pipe is still open
 unittest(pin_stdin_sends_available_data)
 {
-#if !defined(GPAC_DISABLE_PIN) && !defined(WIN32) && !defined(GPAC_CONFIG_EMSCRIPTEN)
-	stdin_ut_session("-:ext=raw");
-	assert_equal(stdin_test.before_close, stdin_test.received, "%u");
-	stdin_ut_session("-:ext=raw:blk");
-	assert_equal(stdin_test.before_close, stdin_test.received, "%u");
+#ifdef PIN_STDIN_UT
+	const StdinWrite w[] = { {"0123456789", 10, 1000} };
+	stdin_ut_session("-:mime=application/x-ut", w, 1, "0123456789", 10);
+	assert_equal(stdin_test.before_close, 10, "%u");
+	stdin_ut_session("-:mime=application/x-ut:blk", w, 1, "0123456789", 10);
+	assert_equal(stdin_test.before_close, 10, "%u");
 	//with a buffer over 8192 bytes the filter reads again before sending
-	stdin_ut_session("-:ext=raw:block_size=20000");
-	assert_equal(stdin_test.before_close, stdin_test.received, "%u");
+	stdin_ut_session("-:mime=application/x-ut:block_size=20000", w, 1, "0123456789", 10);
+	assert_equal(stdin_test.before_close, 10, "%u");
+#endif
+}
+
+//the format is detected when the first write is too short for it, and the data is then sent without waiting for a full block
+unittest(pin_stdin_probes_split_header)
+{
+#ifdef PIN_STDIN_UT
+	const char ftyp[] = "\0\0\0\x14" "ftypisom" "\0\0\0\0" "isom";
+	const StdinWrite w[] = { {ftyp, 4, 300}, {ftyp+4, 16, 1000} };
+	stdin_ut_session("-:ext=mp4", w, 2, ftyp, 20);
+	assert_equal(stdin_test.before_close, 20, "%u");
+	assert_true(stdin_test.is_mp4);
+	//an unknown format is sent when the input ends
+	const StdinWrite w2[] = { {"0123456789", 10, 300} };
+	stdin_ut_session("-:ext=raw", w2, 1, "0123456789", 10);
+#endif
+}
+
+//data following a marker is sent when the input ends, including a possible start of a marker
+unittest(pin_stdin_marker_at_end)
+{
+#ifdef PIN_STDIN_UT
+	char in[5000], out[4992];
+	memset(in, 'x', sizeof(in));
+	memcpy(in+1000, "GPACPIF\n", 8);
+	in[4999] = 'G';
+	memcpy(out, in, 1000);
+	memcpy(out+1000, in+1008, 3992);
+	const StdinWrite w[] = { {in, 5000, 0} };
+	stdin_ut_session("-:mime=application/x-ut:marker", w, 1, out, 4992);
+#endif
+}
+
+//small writes keep the input active also when the filter reads again before sending
+unittest(pin_stdin_small_writes_no_timeout)
+{
+#ifdef PIN_STDIN_UT
+	const StdinWrite w[] = { {"01", 2, 300}, {"23", 2, 300}, {"45", 2, 300}, {"67", 2, 300}, {"89", 2, 300} };
+	stdin_ut_session("-:mime=application/x-ut:block_size=20000:timeout=1000", w, 5, "0123456789", 10);
 #endif
 }

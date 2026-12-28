@@ -346,6 +346,7 @@ static s32 pipein_read_stdin(GF_PipeInCtx *ctx, char *data, u32 size, Bool *is_e
 	return (s32) fread(data, 1, size, stdin);
 #else
 	s32 res;
+	if (!size) return 0;
 	//stdin may be shared with other processes, so do not set O_NONBLOCK on it
 	if (!ctx->blk) {
 		struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLIN };
@@ -370,6 +371,7 @@ static GF_Err pipein_process(GF_Filter *filter)
 	u32 total_read;
 	s32 nb_read;
 	Bool got_data = GF_FALSE;
+	Bool is_eof = GF_FALSE;
 	GF_FilterPacket *pck;
 	GF_PipeInCtx *ctx = (GF_PipeInCtx *) gf_filter_get_udta(filter);
 
@@ -398,7 +400,8 @@ static GF_Err pipein_process(GF_Filter *filter)
 		ctx->has_recfg = GF_FALSE;
 	}
 
-	if (!total_read && ctx->timeout) {
+	//data held for probing does not stop the timeout
+	if ((!total_read || !ctx->pid) && ctx->timeout) {
 		u32 now = gf_sys_clock();
 		if (!ctx->last_active_ms) {
 			ctx->last_active_ms = now;
@@ -418,10 +421,9 @@ static GF_Err pipein_process(GF_Filter *filter)
 refill:
 
 	if (ctx->is_stdin) {
-		Bool is_eof = GF_FALSE;
 		nb_read = pipein_read_stdin(ctx, ctx->buffer + total_read, ctx->read_block_size-total_read, &is_eof);
-		//if data was read before the refill, send it first
-		if (is_eof && !got_data) {
+		//send the data already in the buffer before signaling the end of stream
+		if (is_eof && !total_read) {
 			if (!ctx->ka) {
 				if (ctx->pid)
 					gf_filter_pid_set_eos(ctx->pid);
@@ -573,12 +575,12 @@ refill:
 
 	if (nb_read) {
 		got_data = GF_TRUE;
+		ctx->last_active_ms = 0;
 		total_read += nb_read;
 		if (!ctx->left_over && (total_read + ctx->read_block_size < ctx->block_size)) {
 			nb_read = 0;
 			goto refill;
 		}
-		ctx->last_active_ms = 0;
 	}
 	nb_read = total_read;
 
@@ -586,7 +588,8 @@ refill:
 	if (ctx->marker) {
 		u8 *start = ctx->buffer;
 		u32 avail = nb_read;
-		if (nb_read<8) {
+		//at the end of stdin nothing can complete a marker
+		if ((nb_read<8) && !is_eof) {
 			ctx->left_over = nb_read;
 			nb_read = 0;
 			ctx->copy_offset = 0;
@@ -603,6 +606,7 @@ refill:
 					avail = (u32) ((u8*)ctx->buffer+nb_read - start);
 					continue;
 				}
+				if (is_eof) break;
 				ctx->left_over = remain;
 				nb_read -= remain;
 				ctx->copy_offset = (u32) (m - (u8*)ctx->buffer);
@@ -647,6 +651,20 @@ refill:
 		else if (!total_read)
 			gf_filter_ask_rt_reschedule(filter, 1000);
 		return GF_OK;
+	}
+
+	//a read from stdin may return less than needed to detect the format: hold the data until the format is
+	//known, a block is complete or the input ends
+	if (ctx->is_stdin && !ctx->pid && !ctx->mime && !is_eof && !has_marker && !ctx->left_over && !ctx->has_recfg
+		&& ((u32) nb_read < ctx->read_block_size)
+	) {
+		GF_FilterProbeScore score = GF_FPROBE_NOT_SUPPORTED;
+		if (!got_data || !gf_filter_probe_data(filter, ctx->buffer, nb_read, &score) || (score < GF_FPROBE_SUPPORTED)) {
+			ctx->left_over = nb_read;
+			ctx->copy_offset = 0;
+			gf_filter_ask_rt_reschedule(filter, 1000);
+			return GF_OK;
+		}
 	}
 
 	ctx->store_char = ctx->buffer[nb_read];
