@@ -1417,6 +1417,7 @@ reparse_opts:
 				tc_fps_den = 1;
 			} else {
 				M4_LOG(GF_LOG_ERROR, ("Bad format %s for timecode, ignoring\n", ext+1));
+				tc_drop_frame = GF_FALSE; //ignored, so not checked below either
 			}
 		}
 		else if (!strnicmp(ext+1, "edits=", 6)) {
@@ -1496,6 +1497,26 @@ reparse_opts:
 		 * if we didn't stop (ext2 null) then the end has been reached
 		 * so we can stop the whole thing */
 		ext = ext2;
+	}
+
+	if (tc_fps_num && !tc_frames_per_tick) {
+		tc_frames_per_tick = tc_fps_num;
+		tc_frames_per_tick /= (tc_fps_den ? tc_fps_den : 1);
+		if (tc_frames_per_tick * tc_fps_den < tc_fps_num)
+			tc_frames_per_tick++;
+	}
+	//drop-frame (SMPTE ST 12-1) skips the first tc_frames_per_tick/15 labels of every minute, except every tenth minute
+	if (tc_fps_num && tc_drop_frame) {
+		if (tc_frames_per_tick % 30) {
+			M4_LOG(GF_LOG_ERROR, ("Drop-frame timecode requires a multiple of 30 frames per tick, not %d\n", tc_frames_per_tick));
+			e = GF_BAD_PARAM;
+			GOTO_EXIT(NULL)
+		}
+		if (!tc_force_counter && (tc_m % 10) && !tc_s && (tc_f < tc_frames_per_tick/15)) {
+			M4_LOG(GF_LOG_ERROR, ("Timecode %02d:%02d:%02d;%02d does not exist in drop-frame format, this minute starts at frame %d\n", tc_h, tc_m, tc_s, tc_f, tc_frames_per_tick/15));
+			e = GF_BAD_PARAM;
+			GOTO_EXIT(NULL)
+		}
 	}
 
 	/*check duration import (old syntax)*/
@@ -2210,14 +2231,12 @@ reparse_opts:
 			GOTO_EXIT("enabling TMCD track")
 		}
 
-		if (!tc_frames_per_tick) {
-			tc_frames_per_tick = tc_fps_num;
-			tc_frames_per_tick /= (tc_fps_den ? tc_fps_den : 1);
-			if (tc_frames_per_tick * tc_fps_den < tc_fps_num)
-				tc_frames_per_tick++;
-		}
-
 		u32 tmcd_value = (tc_h * 3600 + tc_m*60 + tc_s)*tc_frames_per_tick+tc_f;
+		//the sample is a frame number, skipped labels do not count. The counter form already gives a frame number
+		if (tc_drop_frame && !tc_force_counter) {
+			u32 tc_min = tc_h*60 + tc_m;
+			tmcd_value -= (tc_frames_per_tick/15) * (tc_min - tc_min/10);
+		}
 		tmcd_id = gf_isom_get_track_id(dest, tmcd_tk);
 
 		e = gf_isom_tmcd_config_new(dest, tmcd_tk, tc_fps_num, tc_fps_den, tc_frames_per_tick, tc_drop_frame, tc_force_counter, &desc_index);
