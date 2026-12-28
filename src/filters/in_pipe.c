@@ -84,7 +84,13 @@ typedef struct
 	u8 store_char;
 	Bool has_recfg;
 	u32 last_active_ms;
+	//stdin only
+	Bool stdin_eof;
+	u32 first_data_ms;
 } GF_PipeInCtx;
+
+//time in ms during which the first data read from stdin is collected for format probing
+#define PIPEIN_PROBE_MS	500
 
 static Bool pipein_process_event(GF_Filter *filter, const GF_FilterEvent *evt);
 
@@ -346,6 +352,11 @@ static s32 pipein_read_stdin(GF_PipeInCtx *ctx, char *data, u32 size, Bool *is_e
 	return (s32) fread(data, 1, size, stdin);
 #else
 	s32 res;
+	//a terminal signals its end only once
+	if (ctx->stdin_eof) {
+		*is_eof = GF_TRUE;
+		return 0;
+	}
 	if (!size) return 0;
 	//stdin may be shared with other processes, so do not set O_NONBLOCK on it
 	if (!ctx->blk) {
@@ -358,8 +369,11 @@ static s32 pipein_read_stdin(GF_PipeInCtx *ctx, char *data, u32 size, Bool *is_e
 	if (res > 0) return res;
 	if ((res < 0) && ((errno == EAGAIN) || (errno == EINTR)))
 		return 0;
-	if (res < 0)
+	if (res < 0) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_MMIO, ("[PipeIn] Failed to read stdin, error %s\n", gf_errno_str(errno) ));
+		ctx->ka = GF_FALSE;
+	}
+	if (!ctx->ka) ctx->stdin_eof = GF_TRUE;
 	*is_eof = GF_TRUE;
 	return 0;
 #endif
@@ -400,8 +414,8 @@ static GF_Err pipein_process(GF_Filter *filter)
 		ctx->has_recfg = GF_FALSE;
 	}
 
-	//data held for probing does not stop the timeout
-	if ((!total_read || !ctx->pid) && ctx->timeout) {
+	//for stdin this is checked after the read
+	if (!ctx->is_stdin && !total_read && ctx->timeout) {
 		u32 now = gf_sys_clock();
 		if (!ctx->last_active_ms) {
 			ctx->last_active_ms = now;
@@ -422,6 +436,16 @@ refill:
 
 	if (ctx->is_stdin) {
 		nb_read = pipein_read_stdin(ctx, ctx->buffer + total_read, ctx->read_block_size-total_read, &is_eof);
+		if (!nb_read && !got_data && (!is_eof || ctx->ka) && ctx->timeout) {
+			u32 now = gf_sys_clock();
+			if (!ctx->last_active_ms) {
+				ctx->last_active_ms = now;
+			} else if (now - ctx->last_active_ms > ctx->timeout) {
+				GF_LOG(GF_LOG_WARNING, GF_LOG_MMIO, ("[PipeIn] Timeout detected after %d ms, aborting\n", now - ctx->last_active_ms ));
+				ctx->ka = GF_FALSE;
+				ctx->stdin_eof = is_eof = GF_TRUE;
+			}
+		}
 		//send the data already in the buffer before signaling the end of stream
 		if (is_eof && !total_read) {
 			if (!ctx->ka) {
@@ -648,21 +672,25 @@ refill:
 		}
 		if (!ctx->bytes_read)
 			gf_filter_ask_rt_reschedule(filter, 10000);
-		else if (!total_read)
+		else if (!total_read || (!got_data && !has_marker))
 			gf_filter_ask_rt_reschedule(filter, 1000);
 		return GF_OK;
 	}
 
-	//a read from stdin may return less than needed to detect the format: hold the data until the format is
-	//known, a block is complete or the input ends
-	if (ctx->is_stdin && !ctx->pid && !ctx->mime && !is_eof && !has_marker && !ctx->left_over && !ctx->has_recfg
-		&& ((u32) nb_read < ctx->read_block_size)
+	//a read from stdin may return less than needed to detect the format or to parse a file header: collect the first
+	//data until a block is complete or the input ends, and no longer than PIPEIN_PROBE_MS once the format is known
+	if (ctx->is_stdin && !ctx->pid && !ctx->mime && !is_eof && !has_marker && !ctx->has_recfg
+		&& (total_read < ctx->read_block_size)
 	) {
 		GF_FilterProbeScore score = GF_FPROBE_NOT_SUPPORTED;
-		if (!got_data || !gf_filter_probe_data(filter, ctx->buffer, nb_read, &score) || (score < GF_FPROBE_SUPPORTED)) {
-			ctx->left_over = nb_read;
+		u32 now = gf_sys_clock();
+		if (!ctx->first_data_ms) ctx->first_data_ms = now;
+		if ((now - ctx->first_data_ms < PIPEIN_PROBE_MS)
+			|| !gf_filter_probe_data(filter, ctx->buffer, nb_read, &score) || (score < GF_FPROBE_SUPPORTED)
+		) {
+			ctx->left_over = total_read;
 			ctx->copy_offset = 0;
-			gf_filter_ask_rt_reschedule(filter, 1000);
+			gf_filter_ask_rt_reschedule(filter, 10000);
 			return GF_OK;
 		}
 	}

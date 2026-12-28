@@ -17,7 +17,7 @@ static struct {
 	int writer;
 	const StdinWrite *writes;
 	u32 nb_writes;
-	u32 received, before_close;
+	u32 received, before_close, first_size;
 	u32 closed;
 	Bool is_mp4;
 	char data[6000];
@@ -58,6 +58,7 @@ static GF_Err stdin_ut_process(GF_Filter *filter)
 	const u8 *data = gf_filter_pck_get_data(pck, &size);
 	if (stdin_test.received + size <= sizeof(stdin_test.data))
 		memcpy(stdin_test.data + stdin_test.received, data, size);
+	if (!stdin_test.received) stdin_test.first_size = size;
 	stdin_test.received += size;
 	if (!safe_int_add(&stdin_test.closed, 0))
 		stdin_test.before_close += size;
@@ -83,8 +84,11 @@ static void stdin_ut_session(const char *source, const StdinWrite *writes, u32 n
 
 	memset(&stdin_test, 0, sizeof(stdin_test));
 	assert_equal(pipe(fds), 0, "%d");
-	dup2(fds[0], STDIN_FILENO);
-	close(fds[0]);
+	//the read end may already be stdin if stdin was closed
+	if (fds[0] != STDIN_FILENO) {
+		dup2(fds[0], STDIN_FILENO);
+		close(fds[0]);
+	}
 	stdin_test.writer = fds[1];
 	stdin_test.writes = writes;
 	stdin_test.nb_writes = nb_writes;
@@ -127,18 +131,22 @@ unittest(pin_stdin_sends_available_data)
 #endif
 }
 
-//the format is detected when the first write is too short for it, and the data is then sent without waiting for a full block
-unittest(pin_stdin_probes_split_header)
+//the first data is collected for format probing, and sent without waiting for a full block or for the end
+unittest(pin_stdin_collects_first_data)
 {
 #ifdef PIN_STDIN_UT
 	const char ftyp[] = "\0\0\0\x14" "ftypisom" "\0\0\0\0" "isom";
-	const StdinWrite w[] = { {ftyp, 4, 300}, {ftyp+4, 16, 1000} };
-	stdin_ut_session("-:ext=mp4", w, 2, ftyp, 20);
+#if !defined(GPAC_DISABLE_ISOM) && !defined(GPAC_DISABLE_MP4DMX)
+	const StdinWrite w[] = { {ftyp, 4, 50}, {ftyp+4, 8, 50}, {ftyp+12, 8, 2000} };
+	stdin_ut_session("-:ext=mp4", w, 3, ftyp, 20);
 	assert_equal(stdin_test.before_close, 20, "%u");
+	assert_equal(stdin_test.first_size, 20, "%u");
 	assert_true(stdin_test.is_mp4);
-	//an unknown format is sent when the input ends
-	const StdinWrite w2[] = { {"0123456789", 10, 300} };
-	stdin_ut_session("-:ext=raw", w2, 1, "0123456789", 10);
+#endif
+	//a possible start of a marker is collected as well
+	const StdinWrite w2[] = { {"0123G", 5, 50}, {"56789", 5, 0} };
+	stdin_ut_session("-:ext=raw:marker", w2, 2, "0123G56789", 10);
+	assert_equal(stdin_test.first_size, 10, "%u");
 #endif
 }
 
@@ -163,5 +171,15 @@ unittest(pin_stdin_small_writes_no_timeout)
 #ifdef PIN_STDIN_UT
 	const StdinWrite w[] = { {"01", 2, 300}, {"23", 2, 300}, {"45", 2, 300}, {"67", 2, 300}, {"89", 2, 300} };
 	stdin_ut_session("-:mime=application/x-ut:block_size=20000:timeout=1000", w, 5, "0123456789", 10);
+#endif
+}
+
+//the timeout ends the input also while a possible start of a marker is held, and the held data is sent
+unittest(pin_stdin_timeout_sends_held_data)
+{
+#ifdef PIN_STDIN_UT
+	const StdinWrite w[] = { {"0123456789GPA", 13, 3000} };
+	stdin_ut_session("-:mime=application/x-ut:marker:timeout=500", w, 1, "0123456789GPA", 13);
+	assert_equal(stdin_test.before_close, 13, "%u");
 #endif
 }
