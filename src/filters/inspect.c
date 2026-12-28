@@ -3372,8 +3372,8 @@ static void inspect_dump_mpeg124(PidCtx *pctx, char *data, u32 size, FILE *dump)
 static void inspect_format_tmcd_internal(const u8 *data, u32 size, u32 tmcd_flags, u32 tc_num, u32 tc_den, u32 tmcd_fpt, char szFmt[100], GF_BitStream *bs, Bool force_ff, FILE *dump)
 {
 	u32 h, m, s, f, value;
+	u64 nb_secs, nb_frames;
 	Bool neg=GF_FALSE;
-	u32 parse_fmt = 1;
 	Bool is_drop = GF_FALSE;
 	GF_BitStream *loc_bs = NULL;
 
@@ -3391,79 +3391,49 @@ static void inspect_format_tmcd_internal(const u8 *data, u32 size, u32 tmcd_flag
 	}
 
 	value = gf_bs_read_u32(bs);
-	gf_bs_seek(bs, 0);
 
 	if (tmcd_flags & 0x00000001)
 		is_drop = GF_TRUE;
 
-	if (tmcd_flags & 0x00000004)
-		neg = GF_TRUE;
-
 	if (dump)
 		inspect_printf(dump, "<TimeCode");
 
-	if (!force_ff && !(tmcd_flags & 0x00000008)) {
-		h = gf_bs_read_u8(bs);
-		neg = gf_bs_read_int(bs, 1);
-		m = gf_bs_read_int(bs, 7);
-		s = gf_bs_read_u8(bs);
-		f = gf_bs_read_u8(bs);
-
-		if (tmcd_fpt && (f > tmcd_fpt))
-			parse_fmt = 2;
-		else if ((m>=60) || (s>=60))
-			parse_fmt = 2;
-		else
-			parse_fmt = 0;
+	//without the counter flag the sample is a frame number, this is what QuickTime, ffmpeg and MP4Box write. The packed hours, minutes,
+	//seconds and frames of the QTFF drop-frame example cannot be told apart from a frame number: 1800 would be 00:00:07:08
+	nb_frames = value;
+	if (!force_ff && (tmcd_flags & 0x00000008)) {
+		if (tmcd_fpt) nb_frames *= tmcd_fpt;
+	}
+	//frame numbers are signed if the track allows negative times
+	else if ((tmcd_flags & 0x00000004) && (value & 0x80000000)) {
+		neg = GF_TRUE;
+		nb_frames = 0 - value;
 	}
 
-	if (parse_fmt) {
-		u64 nb_secs, nb_frames = value;
-		neg = GF_FALSE;
-		if (parse_fmt==2) force_ff = GF_TRUE;
+	if (!tmcd_fpt) tmcd_fpt = 30;
 
-		if (!force_ff && tmcd_fpt)
-			nb_frames *= tmcd_fpt;
+	//drop-frame is only defined for multiples of 30, and skips the first tmcd_fpt/15 labels of every minute except every tenth minute.
+	//Count minutes in frames, since elapsed time reaches the next minute a few frames before the labels do
+	if (is_drop && !(tmcd_fpt % 30)) {
+		u32 nb_drop = tmcd_fpt / 15;
+		u32 frames_per_min = 60*tmcd_fpt - nb_drop;
+		u32 frames_per_10min = 10*frames_per_min + nb_drop;
+		u32 rem = (u32) (nb_frames % frames_per_10min);
 
-		if (is_drop && tc_num) {
-			u32 tc_drop_frames, min_10;
-
-			nb_secs = nb_frames;
-			nb_secs *= tc_den;
-			nb_secs /= tc_num;
-
-			m = (u32) (nb_secs/60);
-
-			min_10 = m / 10;
-			m-= min_10;
-
-			tc_drop_frames = m*2;
-			nb_frames += tc_drop_frames;
-		}
-
-		if (!tmcd_fpt) tmcd_fpt = 30;
-
-		nb_secs = nb_frames / tmcd_fpt;
-		h = (u32) nb_secs/3600;
-		m = (u32) (nb_secs/60 - h*60);
-		s = (u32) (nb_secs - m*60 - h*3600);
-
-		nb_secs *= tmcd_fpt;
-
-		f = (u32) (nb_frames - nb_secs);
-		if (tmcd_fpt && (f==tmcd_fpt)) {
-			f = 0;
-			s++;
-			if (s==60) {
-				s = 0;
-				m++;
-				if (m==60) {
-					m = 0;
-					h++;
-				}
-			}
-		}
+		nb_frames += 9 * nb_drop * (nb_frames / frames_per_10min);
+		if (rem > nb_drop)
+			nb_frames += nb_drop * ((rem - nb_drop) / frames_per_min);
 	}
+
+	nb_secs = nb_frames / tmcd_fpt;
+	h = (u32) nb_secs/3600;
+	m = (u32) (nb_secs/60 - h*60);
+	s = (u32) (nb_secs - m*60 - h*3600);
+
+	nb_secs *= tmcd_fpt;
+
+	f = (u32) (nb_frames - nb_secs);
+
 	if (dump)
 		inspect_printf(dump, " time=\"%s%02d:%02d:%02d%c%02d\"/>\n", neg ? "-" : "", h, m, s, is_drop ? ';' : ':', f);
 	else if (szFmt)
@@ -5826,7 +5796,7 @@ static const GF_FilterArgs InspectArgs[] =
 	"- full: log bitstream syntax and bit sizes signaled as `(N)` after field value, except 1-bit fields (omitted)", GF_PROP_UINT, "off", "off|on|bs|full", GF_FS_ARG_HINT_ADVANCED|GF_FS_ARG_UPDATE},
 	{ OFFS(xml), "use xml formatting (implied if (-analyze]() is set) and disable [-fmt]()", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_UPDATE},
 	{ OFFS(crc), "dump crc of samples of subsamples (NALU or OBU) when analyzing", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_UPDATE},
-	{ OFFS(fftmcd), "consider timecodes use ffmpeg-compatible signaling rather than QT compliant one", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT|GF_FS_ARG_UPDATE},
+	{ OFFS(fftmcd), "ignore the QT counter flag and always consider timecode samples as frame numbers, as ffmpeg does", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_HINT_EXPERT|GF_FS_ARG_UPDATE},
 	{ OFFS(dtype), "dump property type", GF_PROP_BOOL, "false", NULL, GF_FS_ARG_UPDATE},
 	{ OFFS(buffer), "set playback buffer in ms", GF_PROP_UINT, "0", NULL, GF_ARG_HINT_EXPERT},
 	{ OFFS(mbuffer), "set max buffer occupancy in ms. If less than buffer, use buffer", GF_PROP_UINT, "0", NULL, 0},
