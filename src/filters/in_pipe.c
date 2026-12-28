@@ -38,6 +38,9 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#ifndef GPAC_CONFIG_EMSCRIPTEN
+#include <poll.h>
+#endif
 
 #if defined(GPAC_CONFIG_LINUX) || defined(GPAC_CONFIG_EMSCRIPTEN)
 #include <sys/types.h>
@@ -332,11 +335,41 @@ static void pipein_pck_destructor(GF_Filter *filter, GF_FilterPid *pid, GF_Filte
 	gf_filter_post_process_task(filter);
 }
 
+//returns the number of bytes read, 0 if no data is available
+static s32 pipein_read_stdin(GF_PipeInCtx *ctx, char *data, u32 size, Bool *is_eof)
+{
+#if defined(WIN32) || defined(GPAC_CONFIG_EMSCRIPTEN)
+	if (feof(stdin)) {
+		*is_eof = GF_TRUE;
+		return 0;
+	}
+	return (s32) fread(data, 1, size, stdin);
+#else
+	s32 res;
+	//stdin may be shared with other processes, so do not set O_NONBLOCK on it
+	if (!ctx->blk) {
+		struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLIN };
+		if (poll(&pfd, 1, 0) <= 0)
+			return 0;
+	}
+	//unlike fread, this returns the bytes available without waiting for size bytes
+	res = (s32) read(STDIN_FILENO, data, size);
+	if (res > 0) return res;
+	if ((res < 0) && ((errno == EAGAIN) || (errno == EINTR)))
+		return 0;
+	if (res < 0)
+		GF_LOG(GF_LOG_ERROR, GF_LOG_MMIO, ("[PipeIn] Failed to read stdin, error %s\n", gf_errno_str(errno) ));
+	*is_eof = GF_TRUE;
+	return 0;
+#endif
+}
+
 static GF_Err pipein_process(GF_Filter *filter)
 {
 	GF_Err e;
 	u32 total_read;
 	s32 nb_read;
+	Bool got_data = GF_FALSE;
 	GF_FilterPacket *pck;
 	GF_PipeInCtx *ctx = (GF_PipeInCtx *) gf_filter_get_udta(filter);
 
@@ -385,8 +418,10 @@ static GF_Err pipein_process(GF_Filter *filter)
 refill:
 
 	if (ctx->is_stdin) {
-		nb_read = 0;
-		if (feof(stdin)) {
+		Bool is_eof = GF_FALSE;
+		nb_read = pipein_read_stdin(ctx, ctx->buffer + total_read, ctx->read_block_size-total_read, &is_eof);
+		//if data was read before the refill, send it first
+		if (is_eof && !got_data) {
 			if (!ctx->ka) {
 				if (ctx->pid)
 					gf_filter_pid_set_eos(ctx->pid);
@@ -397,14 +432,6 @@ refill:
 			} else if (ctx->sigflush) {
 				gf_filter_pid_send_flush(ctx->pid);
 				ctx->bytes_read = 0;
-			}
-		} else {
-			nb_read = (s32) fread(ctx->buffer + total_read, 1, ctx->read_block_size-total_read, stdin);
-			if (!total_read && (nb_read<0)) {
-				if (!ctx->ka) {
-					gf_filter_pid_set_eos(ctx->pid);
-					return GF_EOS;
-				}
 			}
 		}
 	} else {
@@ -545,6 +572,7 @@ refill:
 	}
 
 	if (nb_read) {
+		got_data = GF_TRUE;
 		total_read += nb_read;
 		if (!ctx->left_over && (total_read + ctx->read_block_size < ctx->block_size)) {
 			nb_read = 0;
