@@ -164,6 +164,39 @@ static GF_Err run_from(Scene *s, GF_Command *com, GF_Node *from, char *from_fiel
 	return run(s, com, mode);
 }
 
+static GF_Err run_float(Scene *s, GF_Command *com, Fixed value, u32 mode)
+{
+	GF_CommandField *inf = gf_list_get(com->command_fields, 0);
+	inf->fieldType = GF_SG_VRML_SFFLOAT;
+	inf->field_ptr = gf_sg_vrml_field_pointer_new(inf->fieldType);
+	*(SFFloat *)inf->field_ptr = value;
+	return run(s, com, mode);
+}
+
+static GF_Err run_node(Scene *s, GF_Command *com, GF_Node *node, u32 mode)
+{
+	GF_CommandField *inf = gf_list_get(com->command_fields, 0);
+	inf->fieldType = GF_SG_VRML_SFNODE;
+	inf->new_node = node;
+	gf_node_register(node, NULL);
+	inf->field_ptr = &inf->new_node;
+	return run(s, com, mode);
+}
+
+static GF_Node *new_rectangle(Scene *s, u32 width)
+{
+	M_Rectangle *r = (M_Rectangle *)gf_node_new(s->sg, TAG_MPEG4_Rectangle);
+	r->size.x = INT2FIX(width);
+	return (GF_Node *)r;
+}
+
+static GF_Node *new_switch(Scene *s, u32 choice)
+{
+	M_Switch *sw = (M_Switch *)gf_node_new(s->sg, TAG_MPEG4_Switch);
+	sw->whichChoice = choice;
+	return (GF_Node *)sw;
+}
+
 static GF_Node *child(GF_Node *parent, u32 pos)
 {
 	return gf_node_list_get_child(((GF_ParentNode *)parent)->children, pos);
@@ -228,6 +261,36 @@ unittest(xreplace_by_node_of_replaced_node)
 	}
 }
 
+unittest(xreplace_by_value)
+{
+	u32 i, mode;
+	GF_Node *n;
+	for (mode=0; mode<RUN_MODES; mode++) {
+		Scene *s = scene_new();
+		MFFloat *key = &((M_ScalarInterpolator *)s->interp)->key;
+		assert_equal(run_float(s, xreplace(s, s->interp, "key", 0, GF_FALSE), INT2FIX(7), mode), GF_OK, "%d");
+		assert_equal(run_float(s, xreplace(s, s->interp, "key", -2, GF_TRUE), INT2FIX(8), mode), GF_OK, "%d");
+		assert_equal(key->count, 3, "%u");
+		assert_true(key->vals[0] == INT2FIX(7));
+		assert_true(key->vals[1] == INT2FIX(8));
+		assert_true(key->vals[2] == FIX_ONE);
+
+		assert_equal(run_node(s, xreplace(s, s->shape, "geometry", -2, GF_FALSE), new_rectangle(s, 5), mode), GF_OK, "%d");
+		n = ((M_Shape *)s->shape)->geometry;
+		assert_equal(gf_node_get_tag(n), TAG_MPEG4_Rectangle, "%u");
+		assert_true(((M_Rectangle *)n)->size.x == INT2FIX(5));
+
+		assert_equal(run_node(s, xreplace(s, s->group, "children", 0, GF_FALSE), new_switch(s, 5), mode), GF_OK, "%d");
+		assert_equal(run_node(s, xreplace(s, s->group, "children", -2, GF_TRUE), new_switch(s, 6), mode), GF_OK, "%d");
+		for (i=0; i<2; i++) {
+			n = child(s->group, i);
+			assert_equal(gf_node_get_tag(n), TAG_MPEG4_Switch, "%u");
+			assert_equal(((M_Switch *)n)->whichChoice, 5+i, "%d");
+		}
+		assert_true(child(s->group, 2) == NULL);
+	}
+}
+
 unittest(xreplace_missing_node)
 {
 	Scene *s = scene_new();
@@ -241,5 +304,6 @@ unittest(xreplace_missing_node)
 unittest_disabled(xreplace_node_type_check, "BIFS disabled")
 unittest_disabled(xreplace_value_type_check, "BIFS disabled")
 unittest_disabled(xreplace_by_node_of_replaced_node, "BIFS disabled")
+unittest_disabled(xreplace_by_value, "BIFS disabled")
 unittest_disabled(xreplace_missing_node, "BIFS disabled")
 #endif

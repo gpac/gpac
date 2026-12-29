@@ -205,7 +205,7 @@ static GF_Err BD_XReplace(GF_BifsDecoder * codec, GF_BitStream *bs)
 	switch (targetField.fieldType) {
 	case GF_SG_VRML_SFNODE:
 	{
-		if (fromField.fieldType != targetField.fieldType) {
+		if (fromNode && (fromField.fieldType != targetField.fieldType)) {
 			e = GF_BAD_PARAM;
 			break;
 		}
