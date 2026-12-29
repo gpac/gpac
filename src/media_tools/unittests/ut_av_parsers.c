@@ -465,6 +465,59 @@ unittest(ac4_truncated_substream_group)
 	gf_free(frame);
 }
 
+unittest(jp2_truncated_jp2h_dsi)
+{
+	//JP2 signature box, jp2h box declaring 65536 payload bytes and an
+	//ihdr box, in a 42-byte input: the declared jp2h payload is not
+	//present, so no decoder config must be returned for it
+	u8 truncated[] = {
+		0x00, 0x00, 0x00, 0x0c, 'j', 'P', ' ', ' ', 0x0d, 0x0a, 0x87, 0x0a,
+		0x00, 0x01, 0x00, 0x08, 'j', 'p', '2', 'h',
+		0x00, 0x00, 0x00, 0x16, 'i', 'h', 'd', 'r',
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x07, 0x00, 0x07, 0x00, 0x00, 0x00
+	};
+	//same file with a jp2h size matching the ihdr box it contains
+	u8 valid[] = {
+		0x00, 0x00, 0x00, 0x0c, 'j', 'P', ' ', ' ', 0x0d, 0x0a, 0x87, 0x0a,
+		0x00, 0x00, 0x00, 0x1e, 'j', 'p', '2', 'h',
+		0x00, 0x00, 0x00, 0x16, 'i', 'h', 'd', 'r',
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x07, 0x00, 0x07, 0x00, 0x00, 0x00
+	};
+	u32 codecid, width, height, dsi_len;
+	u8 *dsi;
+	GF_BitStream *bs;
+
+	bs = gf_bs_new(truncated, sizeof(truncated), GF_BITSTREAM_READ);
+	dsi = NULL;
+	dsi_len = 0;
+	gf_img_parse(bs, &codecid, &width, &height, &dsi, &dsi_len);
+	gf_bs_del(bs);
+
+	assert_equal(codecid, GF_CODECID_J2K, "%u");
+	assert_equal(width, 1, "%u");
+	assert_equal(height, 1, "%u");
+	assert_true(dsi == NULL);
+	assert_equal(dsi_len, 0, "%u");
+
+	bs = gf_bs_new(valid, sizeof(valid), GF_BITSTREAM_READ);
+	dsi = NULL;
+	dsi_len = 0;
+	gf_img_parse(bs, &codecid, &width, &height, &dsi, &dsi_len);
+	gf_bs_del(bs);
+
+	assert_equal(codecid, GF_CODECID_J2K, "%u");
+	assert_equal(width, 1, "%u");
+	assert_equal(height, 1, "%u");
+	assert_true(dsi != NULL);
+	assert_equal(dsi_len, 22, "%u");
+	if (dsi) {
+		assert_equal_mem(dsi, valid + 20, 22);
+		gf_free(dsi);
+	}
+}
+
 #else
 unittest_disabled(avc_pps_weighted_bipred_idc, "AV parsers disabled")
 unittest_disabled(av1_annexb_partial_temporal_unit, "AV parsers disabled")
@@ -473,4 +526,5 @@ unittest_disabled(hevc_sps_truncated_long_term_ref_pics, "AV parsers disabled")
 unittest_disabled(hevc_pps_truncated_chroma_qp_list, "AV parsers disabled")
 unittest_disabled(vvc_pps_truncated_slices_in_pic, "AV parsers disabled")
 unittest_disabled(ac4_truncated_substream_group, "AV parsers disabled")
+unittest_disabled(jp2_truncated_jp2h_dsi, "AV parsers disabled")
 #endif // !defined(GPAC_DISABLE_AV_PARSERS)
