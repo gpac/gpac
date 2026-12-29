@@ -160,6 +160,7 @@ static GF_Err BD_XReplace(GF_BifsDecoder * codec, GF_BitStream *bs)
 		if (targetField.fieldType == GF_SG_VRML_MFNODE) {
 			GF_Node *newnode;
 			if (fromNode) {
+				if (fromField.fieldType != GF_SG_VRML_SFNODE) return GF_BAD_PARAM;
 				newnode = *(GF_Node**)fromField.far_ptr;
 			} else {
 				newnode = gf_bifs_dec_node(codec, bs, targetField.NDTtype);
