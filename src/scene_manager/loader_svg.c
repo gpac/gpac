@@ -288,8 +288,8 @@ static void xsr_exec_command_list(GF_Node *node, void *par, Bool is_destroy)
 
 static GF_Node *svg_find_node(GF_SVG_Parser *parser, char *ID)
 {
-	u32 i, count, tag;
-	char *node_class;
+	u32 i, count, tag, xmlns;
+	char *node_class, *local_name;
 	GF_Node *n = gf_sg_find_node_by_name(parser->load->scene_graph, ID);
 	if (n) return n;
 
@@ -301,8 +301,25 @@ static GF_Node *svg_find_node(GF_SVG_Parser *parser, char *ID)
 	node_class = gf_xml_sax_peek_node(parser->sax_parser, "id", ID, NULL, NULL, NULL, NULL);
 	if (!node_class) return NULL;
 
-	tag = gf_xml_get_element_tag(node_class, parser->current_ns);
+	/*the name still has its namespace prefix*/
+	xmlns = parser->current_ns;
+	local_name = strchr(node_class, ':');
+	if (local_name) {
+		local_name[0] = 0;
+		local_name++;
+		xmlns = gf_sg_get_namespace_code(parser->load->scene_graph, node_class);
+	} else {
+		local_name = node_class;
+	}
+	tag = xmlns ? gf_xml_get_element_tag(local_name, xmlns) : TAG_UndefinedNode;
+	/*same as svg_parse_element: a base node has no children and no attributes, never use it for an element*/
+	if (tag == TAG_UndefinedNode) tag = TAG_DOMFullNode;
 	n = gf_node_new(parser->load->scene_graph, tag);
+	if (n && (tag == TAG_DOMFullNode)) {
+		GF_DOMFullNode *d = (GF_DOMFullNode *)n;
+		d->name = gf_strdup(local_name);
+		d->ns = xmlns;
+	}
 
 	gf_free(node_class);
 
@@ -720,6 +737,8 @@ static SVG_Element *svg_parse_element(GF_SVG_Parser *parser, const char *name, c
 				gf_list_rem(parser->peeked_nodes, i);
 				has_id = GF_TRUE;
 				elt = (SVG_Element*)n;
+				/*the node was created from the name found when peeking, which may not be the name of this element*/
+				tag = gf_node_get_tag(n);
 				break;
 			}
 		}
