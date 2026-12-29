@@ -162,9 +162,14 @@ void gf_img_parse(GF_BitStream *bs, u32 *codecid, u32 *width, u32 *height, u8 **
 j2k_restart:
 				size = gf_bs_read_u32(bs);
 				type = gf_bs_read_u32(bs);
+				if (size < 8) goto exit;
 				switch (type) {
 				case GF_ISOM_BOX_TYPE_JP2H:
 					jp2h_size=size-8;
+					/*the declared jp2h payload must be present in the
+					  input, otherwise the decoder config copied below
+					  would be uninitialized memory*/
+					if (jp2h_size > gf_bs_available(bs)) jp2h_size = 0;
 					jp2h_start = (u32) gf_bs_get_position(bs);
 					goto j2k_restart;
 				case GF_ISOM_BOX_TYPE_IHDR:
@@ -179,9 +184,16 @@ j2k_restart:
 					*/
 					if (dsi && jp2h_size) {
 						*dsi = gf_malloc(sizeof(char)*jp2h_size);
-						gf_bs_seek(bs, jp2h_start);
-						gf_bs_read_data(bs, *dsi, jp2h_size);
-						*dsi_len = jp2h_size;
+						if (*dsi) {
+							gf_bs_seek(bs, jp2h_start);
+							if (gf_bs_read_data(bs, *dsi, jp2h_size) == jp2h_size) {
+								*dsi_len = jp2h_size;
+							} else {
+								gf_free(*dsi);
+								*dsi = NULL;
+								*dsi_len = 0;
+							}
+						}
 					}
 					goto exit;
 				}
