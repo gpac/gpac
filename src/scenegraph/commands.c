@@ -627,8 +627,10 @@ GF_Err gf_sg_command_apply(GF_SceneGraph *graph, GF_Command *com, Double time_of
 			/*if MFNode remove the child and set new node*/
 			if (field.fieldType == GF_SG_VRML_MFNODE) {
 				GF_Node *nn = *(GF_Node**)value.far_ptr;
-				gf_node_replace_child(target, (GF_ChildNodeItem**) field.far_ptr, pos, nn);
+				/*register before removing the child, which may hold the last instance of the new node*/
 				if (nn) gf_node_register(nn, NULL);
+				e = gf_node_replace_child(target, (GF_ChildNodeItem**) field.far_ptr, pos, nn);
+				if (e && nn) gf_node_unregister(nn, NULL);
 			}
 			/*erase the field item*/
 			else {
@@ -655,17 +657,23 @@ GF_Err gf_sg_command_apply(GF_SceneGraph *graph, GF_Command *com, Double time_of
 			switch (field.fieldType) {
 			case GF_SG_VRML_SFNODE:
 			{
+				GF_Node *nn;
+				if (!value.far_ptr) return GF_NON_COMPLIANT_BITSTREAM;
+				/*register before removing the old node, which may hold the last instance of the new one*/
+				nn = *((GF_Node **) value.far_ptr);
+				if (nn) gf_node_register(nn, target);
 				node = *((GF_Node **) field.far_ptr);
-				e = gf_node_unregister(node, target);
-				*((GF_Node **) field.far_ptr) = *((GF_Node **) value.far_ptr) ;
-				if (!e) gf_node_register(*(GF_Node **) value.far_ptr, target);
+				*((GF_Node **) field.far_ptr) = nn;
+				gf_node_unregister(node, target);
 				break;
 			}
 			case GF_SG_VRML_MFNODE:
+			{
+				GF_ChildNodeItem *old_list;
 				if (!value.far_ptr) break;
-				gf_node_unregister_children(target, * ((GF_ChildNodeItem **) field.far_ptr));
-				* ((GF_ChildNodeItem **) field.far_ptr) = NULL;
+				old_list = * ((GF_ChildNodeItem **) field.far_ptr);
 				list = * ((GF_ChildNodeItem **) value.far_ptr);
+				* ((GF_ChildNodeItem **) field.far_ptr) = NULL;
 				prev=NULL;
 				while (list) {
 					cur = gf_malloc(sizeof(GF_ChildNodeItem));
@@ -680,7 +688,10 @@ GF_Err gf_sg_command_apply(GF_SceneGraph *graph, GF_Command *com, Double time_of
 					prev = cur;
 					list = list->next;
 				}
+				/*the old children may hold the last instances of the new ones*/
+				gf_node_unregister_children(target, old_list);
 				break;
+			}
 
 			default:
 				if (!gf_sg_vrml_is_sf_field(field.fieldType)) {

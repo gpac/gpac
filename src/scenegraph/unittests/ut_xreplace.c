@@ -206,7 +206,40 @@ unittest(xreplace_value_type_check)
 	}
 }
 
+unittest(xreplace_by_node_of_replaced_node)
+{
+	u32 mode;
+	for (mode=0; mode<RUN_MODES; mode++) {
+		Scene *s = scene_new();
+		/*the replaced node holds the only instance of the new one*/
+		assert_equal(run_from(s, xreplace(s, s->shape, "appearance", -2, GF_FALSE), s->app, "material", mode), GF_OK, "%d");
+		assert_true(((M_Shape *)s->shape)->appearance == s->mat);
+		assert_equal(gf_node_get_num_instances(s->mat), 1, "%u");
+
+		assert_equal(run_from(s, xreplace(s, s->group, "children", 0, GF_FALSE), s->shape, "geometry", mode), GF_OK, "%d");
+		assert_true(child(s->group, 0) == s->circle);
+		assert_true(child(s->group, 1) == s->sub);
+		assert_equal(gf_node_get_num_instances(s->circle), 1, "%u");
+
+		assert_equal(run_from(s, xreplace(s, s->group, "children", -2, GF_FALSE), s->sub, "children", mode), GF_OK, "%d");
+		assert_true(child(s->group, 0) == s->sub_shape);
+		assert_true(child(s->group, 1) == NULL);
+		assert_equal(gf_node_get_num_instances(s->sub_shape), 1, "%u");
+	}
+}
+
+unittest(xreplace_missing_node)
+{
+	Scene *s = scene_new();
+	GF_Command *com = xreplace(s, s->shape, "geometry", -2, GF_FALSE);
+	((GF_CommandField *)gf_list_get(com->command_fields, 0))->fieldType = GF_SG_VRML_SFNODE;
+	assert_equal(run(s, com, RUN_APPLY), GF_NON_COMPLIANT_BITSTREAM, "%d");
+	assert_true(((M_Shape *)s->shape)->geometry == s->circle);
+}
+
 #else
 unittest_disabled(xreplace_node_type_check, "BIFS disabled")
 unittest_disabled(xreplace_value_type_check, "BIFS disabled")
+unittest_disabled(xreplace_by_node_of_replaced_node, "BIFS disabled")
+unittest_disabled(xreplace_missing_node, "BIFS disabled")
 #endif
