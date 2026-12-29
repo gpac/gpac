@@ -160,19 +160,18 @@ static GF_Err BD_XReplace(GF_BifsDecoder * codec, GF_BitStream *bs)
 		if (targetField.fieldType == GF_SG_VRML_MFNODE) {
 			GF_Node *newnode;
 			if (fromNode) {
+				if (fromField.fieldType != GF_SG_VRML_SFNODE) return GF_BAD_PARAM;
 				newnode = *(GF_Node**)fromField.far_ptr;
 			} else {
 				newnode = gf_bifs_dec_node(codec, bs, targetField.NDTtype);
 			}
+			/*register before removing the child, which may hold the last instance of the new node*/
+			if (newnode) gf_node_register(newnode, NULL);
 			GF_Err e = gf_node_replace_child(target, (GF_ChildNodeItem**) targetField.far_ptr, pos, newnode);
 			if (e) {
-				if (!fromNode) {
-					gf_node_register(newnode, NULL);
-					gf_node_unregister(newnode, NULL);
-				}
+				if (newnode) gf_node_unregister(newnode, NULL);
 				return e;
 			}
-			if (newnode) gf_node_register(newnode, NULL);
 		}
 		/*erase the field item*/
 		else {
@@ -206,7 +205,7 @@ static GF_Err BD_XReplace(GF_BifsDecoder * codec, GF_BitStream *bs)
 	switch (targetField.fieldType) {
 	case GF_SG_VRML_SFNODE:
 	{
-		if (fromField.fieldType != targetField.fieldType) {
+		if (fromNode && (fromField.fieldType != targetField.fieldType)) {
 			e = GF_BAD_PARAM;
 			break;
 		}
@@ -228,12 +227,16 @@ static GF_Err BD_XReplace(GF_BifsDecoder * codec, GF_BitStream *bs)
 	}
 	case GF_SG_VRML_MFNODE:
 	{
+		GF_ChildNodeItem *list = NULL;
 		GF_ChildNodeItem *previous = * (GF_ChildNodeItem **) targetField.far_ptr;
+		if (fromNode) {
+			if (fromField.fieldType != targetField.fieldType) return GF_BAD_PARAM;
+			list = * ((GF_ChildNodeItem **) fromField.far_ptr);
+		}
 		* ((GF_ChildNodeItem **) targetField.far_ptr) = NULL;
 
 		if (fromNode) {
-			GF_ChildNodeItem *list, *prev, *cur;
-			list = * ((GF_ChildNodeItem **) targetField.far_ptr);
+			GF_ChildNodeItem *prev, *cur;
 			prev=NULL;
 			while (list) {
 				cur = (GF_ChildNodeItem*)gf_malloc(sizeof(GF_ChildNodeItem));

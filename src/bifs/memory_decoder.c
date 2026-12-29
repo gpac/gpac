@@ -341,13 +341,15 @@ static GF_Err BM_XReplace(GF_BifsDecoder *codec, GF_BitStream *bs, GF_List *com_
 	}
 
 
-	if (pos>= -1) {
+	/*a dynamic index is only known when the command is applied, pos is not set*/
+	if ((pos>= -1) || (com->toNodeID && !com->ChildNodeTag)) {
 		inf->fieldType = gf_sg_vrml_get_sf_type(targetField.fieldType);
 	} else {
 		inf->fieldType = targetField.fieldType;
 	}
 	decfield.fieldIndex = inf->fieldIndex;
 	decfield.fieldType = inf->fieldType;
+	decfield.NDTtype = targetField.NDTtype;
 	decfield.name = targetField.name;
 
 	if (inf->fieldType==GF_SG_VRML_SFNODE) {

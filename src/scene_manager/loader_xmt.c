@@ -2728,8 +2728,10 @@ static void xmt_parse_command(GF_XMTParser *parser, const char *name, const GF_X
 					}
 				}
 				if (!fromNode && !fromField) {
+					/*the index is only known when the command is applied, but the value is a single item*/
+					Bool dyn_index = (parser->command->toNodeID && !parser->command->ChildNodeTag) ? GF_TRUE : GF_FALSE;
 					if (gf_sg_vrml_get_sf_type(info.fieldType) != GF_SG_VRML_SFNODE) {
-						if (position==-2) {
+						if ((position==-2) && !dyn_index) {
 							field->fieldType = info.fieldType;
 							field->field_ptr = gf_sg_vrml_field_pointer_new(info.fieldType);
 							info.far_ptr = field->field_ptr;
