@@ -97,6 +97,7 @@ typedef struct
 	Bool use_dref;
 	Bool aborted;
 	Bool suspended;
+	Bool no_config_drop;
 	Bool has_append;
 	Bool has_ctts;
 	s64 min_neg_ctts;
@@ -6517,11 +6518,83 @@ static void mp4mux_check_mpd_start_time(GF_MP4MuxCtx *ctx, GF_FilterPacket *pck)
 	}
 }
 
+#ifndef GPAC_DISABLE_ISOM_FRAGMENTS
+static GFINLINE Bool mp4_mux_has_no_config(TrackWriter *tkw)
+{
+	return (!tkw->track_num && !tkw->is_item && !tkw->fake_track) ? GF_TRUE : GF_FALSE;
+}
+
+/*PIDs whose configuration is not known have no track in the file, their packets cannot be written.
+Drop these packets, as the configuration may come with one of them. Remove the PIDs only when the movie can be set up without them:
+a PID configured before that is used as usual.
+returns GF_FALSE if the movie cannot be set up yet*/
+static Bool mp4_mux_check_no_config(GF_MP4MuxCtx *ctx)
+{
+	u32 i, nb_no_config=0, nb_eos=0, count = gf_list_count(ctx->tracks);
+	Bool ready = GF_TRUE;
+
+	for (i=0; i<count; i++) {
+		if (mp4_mux_has_no_config(gf_list_get(ctx->tracks, i))) nb_no_config++;
+	}
+	if (!nb_no_config) return GF_TRUE;
+
+	ctx->track_removed = GF_FALSE;
+	nb_no_config = 0;
+	for (i=0; i<count; i++) {
+		TrackWriter *tkw = gf_list_get(ctx->tracks, i);
+		Bool no_config = mp4_mux_has_no_config(tkw);
+		GF_FilterPacket *pck;
+		if (tkw->fake_track) continue;
+
+		pck = gf_filter_pid_get_packet(tkw->ipid);
+		while (pck && mp4_mux_has_no_config(tkw)) {
+			if (!tkw->no_config_drop) {
+				GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MP4Mux] PID %s configuration not known, dropping packets\n", gf_filter_pid_get_name(tkw->ipid)));
+				tkw->no_config_drop = GF_TRUE;
+			}
+			gf_filter_pid_drop_packet(tkw->ipid);
+			pck = gf_filter_pid_get_packet(tkw->ipid);
+		}
+		//the PID was removed while fetching the packet
+		if (ctx->track_removed) return GF_FALSE;
+
+		//the track was just created, redo the initial timing
+		if (no_config && !mp4_mux_has_no_config(tkw)) {
+			ready = GF_FALSE;
+			continue;
+		}
+		if (no_config) nb_no_config++;
+
+		if (!pck) {
+			if (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) nb_eos++;
+			else if (!no_config || !tkw->no_config_drop) ready = GF_FALSE;
+		}
+	}
+	//nothing else to write, wait for a configuration until the end
+	if ((nb_no_config==count) && (nb_eos<count)) ready = GF_FALSE;
+	if (!ready) return GF_FALSE;
+
+	for (i=0; i<gf_list_count(ctx->tracks); i++) {
+		TrackWriter *tkw = gf_list_get(ctx->tracks, i);
+		if (!mp4_mux_has_no_config(tkw)) continue;
+
+		GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MP4Mux] PID %s configuration not known when setting up the movie, ignoring PID\n", gf_filter_pid_get_name(tkw->ipid)));
+		//a later configuration of the PID is still notified, and will request a new muxer
+		gf_filter_pid_set_discard(tkw->ipid, GF_TRUE);
+		gf_filter_pid_set_udta(tkw->ipid, NULL);
+		gf_list_rem(ctx->tracks, i);
+		mp4_mux_track_writer_del(tkw);
+		i--;
+	}
+	return GF_TRUE;
+}
+#endif
+
 static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 {
 #ifndef GPAC_DISABLE_ISOM_FRAGMENTS
 	GF_Err e;
-	u32 i, count = gf_list_count(ctx->tracks);
+	u32 i, count;
 	TrackWriter *ref_tkw = NULL;
 	u64 min_dts = 0;
 	u32 min_dts_scale=0;
@@ -6532,6 +6605,15 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 #endif
 	u32 nb_segments=0;
 	GF_Fraction64 max_dur;
+
+	if (!mp4_mux_check_no_config(ctx)) return GF_OK;
+	count = gf_list_count(ctx->tracks);
+	//no PID left to write
+	if (!count) {
+		if (ctx->opid) gf_filter_pid_set_eos(ctx->opid);
+		return GF_EOS;
+	}
+
 	ctx->single_file = GF_TRUE;
 	ctx->current_offset = ctx->current_size = 0;
 	max_dur.den = 1;
@@ -6559,28 +6641,6 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 		}
 
 		pck = gf_filter_pid_get_packet(tkw->ipid);
-		//configuration not known when setting up the movie: no track was created in the file, so the packets cannot be written
-		if (!tkw->track_num && !tkw->is_item) {
-			Bool ignore = (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) ? GF_TRUE : GF_FALSE;
-			while (pck) {
-				ignore = GF_TRUE;
-				gf_filter_pid_drop_packet(tkw->ipid);
-				pck = gf_filter_pid_get_packet(tkw->ipid);
-				//the configuration came with a later packet and the track is now created, redo the initial timing
-				if (tkw->track_num) return GF_OK;
-			}
-			if (!ignore) return GF_OK;
-
-			GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[MP4Mux] PID %s configuration not known when setting up the movie, ignoring PID\n", gf_filter_pid_get_name(tkw->ipid)));
-			//a later configuration of the PID is still notified, and will request a new muxer
-			gf_filter_pid_set_discard(tkw->ipid, GF_TRUE);
-			gf_filter_pid_set_udta(tkw->ipid, NULL);
-			gf_list_rem(ctx->tracks, i);
-			mp4_mux_track_writer_del(tkw);
-			i--;
-			count--;
-			continue;
-		}
 		if (!pck) {
 			//do not setup the movie on a flush EOS - doing so could risk setting up a movie fragments with wrong defaults
 			if (gf_filter_pid_is_eos(tkw->ipid) && !gf_filter_pid_is_flush_eos(tkw->ipid)) {
@@ -6627,11 +6687,6 @@ static GF_Err mp4_mux_initialize_movie(GF_MP4MuxCtx *ctx)
 		if (tkw->codecid==GF_CODECID_HEVC)
 			traf_inherit_base_id = tkw->track_id;
 #endif
-	}
-	//no PID left to write
-	if (!count) {
-		if (ctx->opid) gf_filter_pid_set_eos(ctx->opid);
-		return GF_EOS;
 	}
 	//box patches freeze the moov order so set the order before applying the patches!
 	ctx->file->moov->mvex_after_traks = ctx->mvex;

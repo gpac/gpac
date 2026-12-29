@@ -2,7 +2,7 @@
 #include <gpac/filters.h>
 #include <gpac/constants.h>
 
-#if !defined(GPAC_DISABLE_MP4MX) && !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
+#if !defined(GPAC_DISABLE_ISOM_WRITE) && !defined(GPAC_DISABLE_MP4MX) && !defined(GPAC_DISABLE_ISOM_FRAGMENTS)
 
 //a source with a video PID that has no decoder configuration at first, and optionally a complete audio PID
 #define UT_MP4MX_NB_AUDIO	10
@@ -15,12 +15,14 @@ enum
 	UT_MP4MX_VIDEO_NO_CONFIG,
 	//the PID gets its configuration after two packets
 	UT_MP4MX_VIDEO_LATE_CONFIG,
+	//same, the first two packets are sent alone and the muxer runs before the next ones
+	UT_MP4MX_VIDEO_LATE_CONFIG_CALL,
 };
 static struct
 {
 	GF_FilterPid *video, *audio;
 	Bool with_audio, video_done, timeout;
-	u32 video_mode, nb_sent, nb_bytes, nb_tracks;
+	u32 video_mode, nb_calls, nb_sent, nb_bytes, nb_tracks, nb_video;
 	u8 audio_data[100];
 } ut_mp4mx;
 
@@ -47,20 +49,21 @@ static GF_Err ut_mp4mx_source_init(GF_Filter *filter)
 	return GF_OK;
 }
 
-static GF_Err ut_mp4mx_send_video(void)
+static const u8 ut_mp4mx_nal[] = { 0x00, 0x00, 0x00, 0x02, 0x65, 0x88 };
+
+static GF_Err ut_mp4mx_send_video(u32 first, u32 last)
 {
 	static const u8 avc_dsi[] = { 0x01, 0x42, 0xC0, 0x1E, 0xFF, 0xE1, 0x00, 0x0A, 0x67, 0x42, 0xC0, 0x1E, 0xD9, 0x00, 0xA0, 0x47,
 		0xFE, 0xC8, 0x01, 0x00, 0x04, 0x68, 0xCE, 0x3C, 0x80 };
-	static const u8 nal[] = { 0x00, 0x00, 0x00, 0x02, 0x65, 0x88 };
 	u32 i;
-	for (i=0; i<UT_MP4MX_NB_VIDEO; i++) {
+	for (i=first; i<last; i++) {
 		u8 *data;
 		GF_FilterPacket *pck;
-		if ((i==2) && (ut_mp4mx.video_mode == UT_MP4MX_VIDEO_LATE_CONFIG))
+		if ((i==2) && (ut_mp4mx.video_mode >= UT_MP4MX_VIDEO_LATE_CONFIG))
 			gf_filter_pid_set_property(ut_mp4mx.video, GF_PROP_PID_DECODER_CONFIG, &PROP_DATA((u8 *) avc_dsi, sizeof(avc_dsi)));
-		pck = gf_filter_pck_new_alloc(ut_mp4mx.video, sizeof(nal), &data);
+		pck = gf_filter_pck_new_alloc(ut_mp4mx.video, sizeof(ut_mp4mx_nal), &data);
 		if (!pck) return GF_OUT_OF_MEM;
-		memcpy(data, nal, sizeof(nal));
+		memcpy(data, ut_mp4mx_nal, sizeof(ut_mp4mx_nal));
 		gf_filter_pck_set_framing(pck, GF_TRUE, GF_TRUE);
 		gf_filter_pck_set_dts(pck, 3600 * i);
 		gf_filter_pck_set_cts(pck, 3600 * i);
@@ -77,10 +80,18 @@ static void ut_mp4mx_audio_release(GF_Filter *filter, GF_FilterPid *pid, GF_Filt
 
 static GF_Err ut_mp4mx_source_process(GF_Filter *filter)
 {
+	if (ut_mp4mx.video_mode == UT_MP4MX_VIDEO_LATE_CONFIG_CALL) {
+		if (!ut_mp4mx.nb_calls) {
+			ut_mp4mx.nb_calls++;
+			//let the muxer run
+			gf_filter_ask_rt_reschedule(filter, 50000);
+			return ut_mp4mx_send_video(0, 2);
+		}
+	}
 	if (!ut_mp4mx.video_done) {
 		ut_mp4mx.video_done = GF_TRUE;
 		if (ut_mp4mx.video_mode != UT_MP4MX_VIDEO_ENDS) {
-			GF_Err e = ut_mp4mx_send_video();
+			GF_Err e = ut_mp4mx_send_video((ut_mp4mx.video_mode == UT_MP4MX_VIDEO_LATE_CONFIG_CALL) ? 2 : 0, UT_MP4MX_NB_VIDEO);
 			if (e) return e;
 		}
 		gf_filter_pid_set_eos(ut_mp4mx.video);
@@ -122,6 +133,7 @@ static GF_Err ut_mp4mx_sink_process(GF_Filter *filter)
 		ut_mp4mx.nb_bytes += size;
 		for (i=0; i+4<=size; i++) {
 			if (!memcmp(data+i, "trak", 4)) ut_mp4mx.nb_tracks++;
+			if ((i+sizeof(ut_mp4mx_nal)<=size) && !memcmp(data+i, ut_mp4mx_nal, sizeof(ut_mp4mx_nal))) ut_mp4mx.nb_video++;
 		}
 		gf_filter_pid_drop_packet(pid);
 	}
@@ -166,7 +178,7 @@ static Bool ut_mp4mx_watchdog(GF_FilterSession *session, void *udta, u32 *resche
 	return GF_FALSE;
 }
 
-static void test_mp4mx_pid_without_config(u32 video_mode, Bool with_audio, u32 nb_tracks)
+static void test_mp4mx_pid_without_config(const char *mux_args, u32 video_mode, Bool with_audio, u32 nb_tracks, u32 nb_video)
 {
 	GF_Err e;
 	GF_Filter *source, *mux, *sink;
@@ -181,7 +193,7 @@ static void test_mp4mx_pid_without_config(u32 video_mode, Bool with_audio, u32 n
 	gf_fs_add_filter_register(session, &ut_mp4mx_sink);
 	source = gf_fs_load_filter(session, "mp4mx_ut_source", &e);
 	assert_equal(e, GF_OK, "%d");
-	mux = gf_fs_load_filter(session, "mp4mx:store=frag", &e);
+	mux = gf_fs_load_filter(session, mux_args, &e);
 	assert_equal(e, GF_OK, "%d");
 	sink = gf_fs_load_filter(session, "mp4mx_ut_sink", &e);
 	assert_equal(e, GF_OK, "%d");
@@ -193,30 +205,39 @@ static void test_mp4mx_pid_without_config(u32 video_mode, Bool with_audio, u32 n
 	gf_fs_run(session);
 	assert_false(ut_mp4mx.timeout);
 	assert_equal(ut_mp4mx.nb_tracks, nb_tracks, "%u");
-	//the audio is written, nothing is written if there is no other PID
+	assert_equal(ut_mp4mx.nb_video, nb_video, "%u");
+	//the audio is written, nothing is written if there is no track
 	if (with_audio) assert_true(ut_mp4mx.nb_bytes > 100*UT_MP4MX_NB_AUDIO);
-	else assert_equal(ut_mp4mx.nb_bytes, 0, "%u");
+	else if (!nb_tracks) assert_equal(ut_mp4mx.nb_bytes, 0, "%u");
 	gf_fs_del(session);
 }
 
 unittest(mp4mx_frag_pid_ends_without_config)
 {
-	test_mp4mx_pid_without_config(UT_MP4MX_VIDEO_ENDS, GF_TRUE, 1);
-	test_mp4mx_pid_without_config(UT_MP4MX_VIDEO_ENDS, GF_FALSE, 0);
+	test_mp4mx_pid_without_config("mp4mx:store=frag", UT_MP4MX_VIDEO_ENDS, GF_TRUE, 1, 0);
+	test_mp4mx_pid_without_config("mp4mx:store=frag", UT_MP4MX_VIDEO_ENDS, GF_FALSE, 0, 0);
 }
 
 unittest(mp4mx_frag_pid_without_config)
 {
-	test_mp4mx_pid_without_config(UT_MP4MX_VIDEO_NO_CONFIG, GF_TRUE, 1);
+	test_mp4mx_pid_without_config("mp4mx:store=frag", UT_MP4MX_VIDEO_NO_CONFIG, GF_TRUE, 1, 0);
 }
 
 unittest(mp4mx_frag_pid_late_config)
 {
-	test_mp4mx_pid_without_config(UT_MP4MX_VIDEO_LATE_CONFIG, GF_TRUE, 2);
+	test_mp4mx_pid_without_config("mp4mx:store=frag", UT_MP4MX_VIDEO_LATE_CONFIG, GF_TRUE, 2, UT_MP4MX_NB_VIDEO-2);
+}
+
+//without tsalign the muxer does not wait for the configurations before setting up the movie
+unittest(mp4mx_frag_pid_late_config_next_call)
+{
+	test_mp4mx_pid_without_config("mp4mx:store=frag:tsalign=false", UT_MP4MX_VIDEO_LATE_CONFIG_CALL, GF_TRUE, 2, UT_MP4MX_NB_VIDEO-2);
+	test_mp4mx_pid_without_config("mp4mx:store=frag:tsalign=false", UT_MP4MX_VIDEO_LATE_CONFIG_CALL, GF_FALSE, 1, UT_MP4MX_NB_VIDEO-2);
 }
 
 #else
 unittest_disabled(mp4mx_frag_pid_ends_without_config, "MP4 muxer or fragments disabled")
 unittest_disabled(mp4mx_frag_pid_without_config, "MP4 muxer or fragments disabled")
 unittest_disabled(mp4mx_frag_pid_late_config, "MP4 muxer or fragments disabled")
+unittest_disabled(mp4mx_frag_pid_late_config_next_call, "MP4 muxer or fragments disabled")
 #endif
