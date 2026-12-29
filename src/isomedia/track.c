@@ -578,6 +578,9 @@ GF_Err MergeTrack(GF_TrackBox *trak, GF_TrackFragmentBox *traf, GF_MovieFragment
 					stbl_RemoveDTS(trak->Media->information->sampleTable, trak->Media->information->sampleTable->SampleSize->sampleCount, 1, 0);
 					stbl_AppendTime(trak->Media->information->sampleTable, last_duration+diff, 1);
 				}
+				//the cumulated timing now includes the extension, otherwise the same difference is found
+				//again at each following fragment and its last sample is extended too
+				trak->dts_at_next_frag_start = tfdt;
 			}
 		}
 		//remember dts if this is the first fragment we merge (either after a table reset or at first segment start)
