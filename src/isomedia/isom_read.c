@@ -237,13 +237,21 @@ static GF_Err isom_create_init_from_mem(const char *fileName, GF_ISOFile *file)
 		else if (!strncmp(val, "init=", 5)) {
 			char szH[3], *data = val+5;
 			u32 i, len = (u32) strlen(data);
+			//init is hex-encoded so 2 input bytes for one output char;
+			//reject anything that would not fit in CodecParams
+			if ((len & 1) || (len/2 > sizeof(CodecParams) - CodecParamLen)) {
+				if (sep) sep[0] = ' ';
+				return GF_BAD_PARAM;
+			}
 			for (i=0; i<len; i+=2) {
 				u32 v;
-				//init is hex-encoded so 2 input bytes for one output char
 				szH[0] = data[i];
 				szH[1] = data[i+1];
 				szH[2] = 0;
-				sscanf(szH, "%X", &v);
+				if (sscanf(szH, "%X", &v) != 1) {
+					if (sep) sep[0] = ' ';
+					return GF_BAD_PARAM;
+				}
 				CodecParams[CodecParamLen] = (char) v;
 				CodecParamLen++;
 			}
