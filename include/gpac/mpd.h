@@ -564,6 +564,14 @@ typedef struct
 	u32 last_dyn_period_id;
 	/*! one subdur was forced on this rep due to looping*/
 	Bool subdur_forced;
+	/*! presentation time of segment time 0, in stream timescale*/
+	u64 time_origin;
+	/*! period time of segment time 0, in MPD timescale*/
+	s64 period_shift;
+	/*! presentation time of the end of the last complete segment, in s, all streams of a multiplex representation included*/
+	GF_Fraction64 end_pts;
+	/*! timescale of the stream, in which the segment durations are*/
+	u32 timescale;
 } GF_DASH_SegmenterContext;
 
 /*! fragment context info for LL-HLS*/
@@ -738,6 +746,8 @@ typedef struct {
 
 	const char *init_base64;
 	u32 discontinuity_id;
+	/*! internal, segmenter: period time of segment time 0, in MPD timescale*/
+	s64 period_shift;
 } GF_MPD_Representation;
 
 /*! AdaptationSet*/

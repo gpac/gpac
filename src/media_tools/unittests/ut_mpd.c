@@ -994,6 +994,48 @@ static void check_m3u8_blob_line(u32 line_length, const char *ending, Bool comme
 	gf_free(blob.data);
 }
 
+//times that the dasher needs to go on after a restart
+unittest(mpd_dasher_context_times_roundtrip)
+{
+	GF_DASH_SegmenterContext ctx = {0}, *restored;
+	FILE *out = gf_file_temp(NULL);
+	char serialized[4096];
+	char xml[5000];
+	size_t len;
+	GF_DOMParser *dom = gf_xml_dom_new();
+	GF_MPD *mpd = gf_mpd_new();
+
+	ctx.init_seg = (char *) "init.mp4";
+	ctx.template_seg = (char *) "seg";
+	ctx.src_url = (char *) "source.mp4";
+	ctx.time_origin = 5000000000ULL;
+	ctx.period_shift = -512;
+	ctx.end_pts.num = 5000000512LL;
+	ctx.end_pts.den = 12800;
+	ctx.timescale = 90000;
+	gf_mpd_print_dasher_context(out, &ctx, 0);
+	gf_fseek(out, 0, SEEK_SET);
+	len = gf_fread(serialized, sizeof(serialized)-1, out);
+	serialized[len] = 0;
+	gf_fclose(out);
+	snprintf(xml, sizeof(xml), "<MPD xmlns:gpac=\"urn:gpac:filters:dasher:2018\">%s</MPD>", serialized);
+	assert_equal(gf_xml_dom_parse_string(dom, xml), GF_OK, "%d");
+	restored = gf_mpd_parse_dasher_context(mpd, gf_list_get(gf_xml_dom_get_root(dom)->content, 0));
+	assert_true(restored != NULL);
+	assert_equal(restored->time_origin, (u64)5000000000ULL, LLU);
+	assert_equal(restored->period_shift, (s64)-512, LLD);
+	assert_equal(restored->end_pts.num, (s64)5000000512LL, LLD);
+	assert_equal(restored->end_pts.den, (u64)12800, LLU);
+	assert_equal(restored->timescale, 90000, "%u");
+
+	gf_free(restored->init_seg);
+	gf_free(restored->template_seg);
+	gf_free(restored->src_url);
+	gf_free(restored);
+	gf_xml_dom_del(dom);
+	gf_mpd_del(mpd);
+}
+
 #else
 unittest_disabled(mpd_hls_scte35_dynamic_rewrite_preserves_cues, "MPD support disabled")
 unittest_disabled(mpd_event_streams, "MPD support disabled")
@@ -1008,4 +1050,5 @@ unittest_disabled(mpd_hls_scte35_nonzero_presentation_time_offset, "MPD support 
 unittest_disabled(mpd_parse_duration_fraction, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_cues_follow_segment_boundaries, "MPD support disabled")
 unittest_disabled(mpd_hls_scte35_metadata_and_finite_return_policy, "MPD support disabled")
+unittest_disabled(mpd_dasher_context_times_roundtrip, "MPD support disabled")
 #endif // !defined(GPAC_DISABLE_MPD)

@@ -900,6 +900,10 @@ static GF_DASH_SegmenterContext *gf_mpd_parse_dasher_context(GF_MPD *mpd, GF_XML
 		else if (!strcmp(att->name, "nextSegmentStart")) dasher->next_seg_start = gf_mpd_parse_long_int(att->value);
 		else if (!strcmp(att->name, "firstCTS")) dasher->first_cts = gf_mpd_parse_long_int(att->value);
 		else if (!strcmp(att->name, "firstDTS")) dasher->first_dts = gf_mpd_parse_long_int(att->value);
+		else if (!strcmp(att->name, "timeOrigin")) dasher->time_origin = gf_mpd_parse_long_int(att->value);
+		else if (!strcmp(att->name, "periodShift")) dasher->period_shift = (s64) gf_mpd_parse_long_int(att->value);
+		else if (!strcmp(att->name, "endPTS")) gf_parse_lfrac(att->value, &dasher->end_pts);
+		else if (!strcmp(att->name, "timescale")) dasher->timescale = gf_mpd_parse_int(att->value);
 		else if (!strcmp(att->name, "estimatedNextDTS")) dasher->est_next_dts = gf_mpd_parse_long_int(att->value);
 		else if (!strcmp(att->name, "nbRepeat")) dasher->nb_repeat = gf_mpd_parse_int(att->value);
 		else if (!strcmp(att->name, "tsOffset")) dasher->ts_offset = gf_mpd_parse_long_int(att->value);
@@ -1031,6 +1035,10 @@ static GF_Err gf_mpd_parse_representation(GF_MPD *mpd, GF_List *container, GF_XM
 		else if (!strcmp(child->name, "dasher")) {
 			gf_assert(!rep->dasher_ctx);
 			rep->dasher_ctx = gf_mpd_parse_dasher_context(mpd, child);
+			if (rep->dasher_ctx) {
+				rep->period_shift = rep->dasher_ctx->period_shift;
+				rep->timescale = rep->dasher_ctx->timescale;
+			}
 		}
 		else if (!strcmp(child->name, "segments")) {
 			gf_assert(!rep->state_seg_list);
@@ -3591,6 +3599,14 @@ static void gf_mpd_print_dasher_context(FILE *out, GF_DASH_SegmenterContext *das
 	gf_fprintf(out, "nextSegmentStart=\""LLU"\" ", dasher->next_seg_start);
 	gf_fprintf(out, "firstCTS=\""LLU"\" ", dasher->first_cts);
 	gf_fprintf(out, "firstDTS=\""LLU"\" ", dasher->first_dts);
+	if (dasher->time_origin)
+		gf_fprintf(out, "timeOrigin=\""LLU"\" ", dasher->time_origin);
+	if (dasher->period_shift)
+		gf_fprintf(out, "periodShift=\""LLD"\" ", dasher->period_shift);
+	if (dasher->end_pts.den)
+		gf_fprintf(out, "endPTS=\""LLD"/"LLU"\" ", dasher->end_pts.num, dasher->end_pts.den);
+	if (dasher->timescale)
+		gf_fprintf(out, "timescale=\"%u\" ", dasher->timescale);
 	gf_fprintf(out, "mpdTimescale=\"%d\" ", dasher->mpd_timescale);
 	gf_fprintf(out, "sourcePID=\"%d\" ", dasher->source_pid);
 	gf_fprintf(out, "estimatedNextDTS=\""LLU"\" ", dasher->est_next_dts);
@@ -3736,6 +3752,8 @@ static void gf_mpd_print_representation(GF_MPD_Representation *rep, FILE *out, B
 
 	if (write_context) {
 		if (rep->dasher_ctx) {
+			rep->dasher_ctx->period_shift = rep->period_shift;
+			rep->dasher_ctx->timescale = rep->timescale;
 			gf_mpd_print_dasher_context(out, rep->dasher_ctx, indent+1);
 		}
 		if (rep->state_seg_list) {
