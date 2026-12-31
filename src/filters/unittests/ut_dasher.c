@@ -389,6 +389,7 @@ unittest(dasher_period_end_kept_in_state)
 	GF_DashStream ds = {0}, reloaded = {0};
 	GF_MPD mpd = {0};
 	GF_MPD_Representation rep = {0};
+	GF_MPD_SegmentTemplate tpl = {0};
 	GF_DASH_SegmenterContext state = {0};
 	period.streams = gf_list_new();
 	gf_list_add(period.streams, &ds);
@@ -418,7 +419,7 @@ unittest(dasher_period_end_kept_in_state)
 	reloaded.first_dts = state.first_dts;
 	reloaded.pts_minus_cts = -40;
 	reloaded.period_pto = 10000;
-	dasher_reload_times(&reloaded, &state);
+	dasher_reload_times(&reloaded, &rep, NULL);
 	assert_equal(reloaded.presentation_time_offset, ds.presentation_time_offset, LLU);
 	assert_equal(dasher_get_period_end(&reloaded), (u64)5040, LLU);
 
@@ -426,46 +427,59 @@ unittest(dasher_period_end_kept_in_state)
 	dasher_update_end_pts(&ds, (u64) 16*48000, 48000);
 	ds.end_pts = ds.current_end_pts;
 	dasher_context_update_period_end(&ctx);
-	dasher_reload_times(&reloaded, &state);
+	dasher_reload_times(&reloaded, &rep, NULL);
 	assert_equal(dasher_get_period_end(&reloaded), (u64)6000, LLU);
 
 	//state written by a version that did not save these times: close to the end of the media, not 0
 	state.time_origin = 0;
 	state.end_pts.num = 0;
 	state.end_pts.den = 0;
-	dasher_reload_times(&reloaded, &state);
+	dasher_reload_times(&reloaded, &rep, NULL);
 	assert_equal(reloaded.presentation_time_offset, ds.presentation_time_offset, LLU);
 	assert_equal(dasher_get_period_end(&reloaded), (u64)5000, LLU);
+
+	//nor the place of the segment times in the period: with this one, the first segment is 40 ms after its start
+	rep.segment_template = &tpl;
+	tpl.presentation_time_offset = 10000;
+	rep.period_shift = 1;
+	dasher_reload_times(&reloaded, &rep, NULL);
+	assert_equal((s64) dasher_translate_cts(&reloaded, 10080) + rep.period_shift, (s64)40, LLD);
+	//a period starting 6 s earlier
+	tpl.presentation_time_offset = 4000;
+	dasher_reload_times(&reloaded, &rep, NULL);
+	assert_equal((s64) dasher_translate_cts(&reloaded, 10080) + rep.period_shift, (s64)6040, LLD);
+	//a period start that wrapped around, saved by these versions: not used
+	rep.period_shift = 0;
+	tpl.presentation_time_offset = (u64) -312;
+	dasher_reload_times(&reloaded, &rep, NULL);
+	assert_equal(rep.period_shift, (s64)0, LLD);
 	gf_list_del(period.streams);
 }
 
 //the representation inherits the presentationTimeOffset of its set when it has none
 unittest(dasher_period_start_inherited_from_set)
 {
-	GF_DashStream ds = {0};
 	GF_MPD_AdaptationSet set = {0};
 	GF_MPD_Representation rep = {0};
 	GF_MPD_SegmentTemplate set_tpl = {0}, rep_tpl = {0};
 	GF_MPD_SegmentList set_list = {0}, rep_list = {0};
-	ds.set = &set;
-	ds.rep = &rep;
-	assert_equal(dasher_get_pto(&ds), (u64)0, LLU);
+	assert_equal(dasher_get_pto(&rep, &set), (u64)0, LLU);
 
 	set.segment_template = &set_tpl;
 	set_tpl.presentation_time_offset = 1000;
-	assert_equal(dasher_get_pto(&ds), (u64)1000, LLU);
+	assert_equal(dasher_get_pto(&rep, &set), (u64)1000, LLU);
 	rep.segment_template = &rep_tpl;
-	assert_equal(dasher_get_pto(&ds), (u64)1000, LLU);
+	assert_equal(dasher_get_pto(&rep, &set), (u64)1000, LLU);
 	rep_tpl.presentation_time_offset = 2000;
-	assert_equal(dasher_get_pto(&ds), (u64)2000, LLU);
+	assert_equal(dasher_get_pto(&rep, &set), (u64)2000, LLU);
 
 	set.segment_template = rep.segment_template = NULL;
 	set.segment_list = &set_list;
 	rep.segment_list = &rep_list;
 	set_list.presentation_time_offset = 3000;
-	assert_equal(dasher_get_pto(&ds), (u64)3000, LLU);
+	assert_equal(dasher_get_pto(&rep, &set), (u64)3000, LLU);
 	rep_list.presentation_time_offset = 4000;
-	assert_equal(dasher_get_pto(&ds), (u64)4000, LLU);
+	assert_equal(dasher_get_pto(&rep, &set), (u64)4000, LLU);
 }
 
 //the time of a segment is in the MPD timescale and counts from the start of its stream, its duration is in the timescale of the stream

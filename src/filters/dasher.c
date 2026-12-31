@@ -600,7 +600,8 @@ static void dasher_update_rep(GF_DasherCtx *ctx, GF_DashStream *ds);
 static void dasher_reset_stream(GF_Filter *filter, GF_DashStream *ds, Bool is_destroy);
 static void dasher_scte35_clear_schedule(GF_DashStream *ds);
 static void dasher_update_period_duration(GF_DasherCtx *ctx, Bool is_period_switch);
-static u64 dasher_get_pto(GF_DashStream *ds);
+static u64 dasher_get_pto(GF_MPD_Representation *rep, GF_MPD_AdaptationSet *set);
+static s64 dasher_get_period_shift(GF_DashStream *ds, u64 period_pto);
 static GFINLINE u64 dasher_get_period_end(GF_DashStream *ds);
 static GFINLINE void dasher_update_end_pts(GF_DashStream *base_ds, u64 end_pts, u32 timescale);
 static GFINLINE u64 dasher_get_time_origin(GF_DashStream *ds, u64 first_pts);
@@ -6998,16 +6999,22 @@ static GF_Err dasher_reload_muxed_comp(GF_DasherCtx *ctx, GF_DashStream *base_ds
 }
 
 //restore where the segment times start and where the last complete segment ends
-static void dasher_reload_times(GF_DashStream *ds, GF_DASH_SegmenterContext *state)
+static void dasher_reload_times(GF_DashStream *ds, GF_MPD_Representation *rep, GF_MPD_AdaptationSet *set)
 {
+	GF_DASH_SegmenterContext *state = rep->dasher_ctx;
 	ds->presentation_time_offset = state->time_origin;
 	ds->end_pts = state->end_pts;
 	//state written before these times were saved: they follow from the first packet and the next DTS
 	if (!state->end_pts.den && state->est_next_dts) {
 		s64 first_pts = (s64) state->first_cts + ds->pts_minus_cts;
-		ds->presentation_time_offset = dasher_get_time_origin(ds, (first_pts > 0) ? (u64) first_pts : 0);
+		u64 pto = dasher_get_pto(rep, set);
+		if (first_pts < 0) first_pts = 0;
+		ds->presentation_time_offset = dasher_get_time_origin(ds, (u64) first_pts);
 		ds->end_pts.num = state->est_next_dts + ds->presentation_time_offset;
 		ds->end_pts.den = ds->timescale;
+		//older versions could also save a period start later than the stream itself, do not count from there
+		if (gf_timestamp_less_or_equal(pto, ds->mpd_timescale, (u64) first_pts, ds->timescale))
+			rep->period_shift = dasher_get_period_shift(ds, pto);
 	}
 	ds->current_end_pts = ds->end_pts;
 }
@@ -7248,7 +7255,7 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 			if (ds->est_next_dts && ds->timescale) {
 				ds->max_period_dur = ds->current_max_period_dur = gf_timestamp_rescale(ds->est_next_dts, ds->timescale, 1000);
 			}
-			dasher_reload_times(ds, rep->dasher_ctx);
+			dasher_reload_times(ds, rep, set);
 			ds->rep_init = GF_TRUE;
 			ds->subdur_done = rep->dasher_ctx->subdur_forced ? GF_TRUE : GF_FALSE;
 			ds->subdur_forced_use_period_dur = 0;
@@ -7289,7 +7296,7 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 			ds->rep_id = gf_strdup(rep->id);
 
 			ds->set = set;
-			ds->period_pto = dasher_get_pto(ds);
+			ds->period_pto = dasher_get_pto(rep, set);
 			rep->playback.udta = ds;
 			if (ds->owns_set)
 				set->udta = ds;
@@ -10418,24 +10425,29 @@ static void dasher_set_pto(GF_DashStream *ds, u64 pto_adj)
 }
 
 //start of the period as written in the MPD: what the representation does not set, it inherits from its set
-static u64 dasher_get_pto(GF_DashStream *ds)
+static u64 dasher_get_pto(GF_MPD_Representation *rep, GF_MPD_AdaptationSet *set)
 {
 	u64 pto = 0;
-	if (ds->rep->segment_list) pto = ds->rep->segment_list->presentation_time_offset;
-	else if (ds->rep->segment_template) pto = ds->rep->segment_template->presentation_time_offset;
-	else if (ds->rep->segment_base) pto = ds->rep->segment_base->presentation_time_offset;
-	if (pto || !ds->set) return pto;
+	if (rep->segment_list) pto = rep->segment_list->presentation_time_offset;
+	else if (rep->segment_template) pto = rep->segment_template->presentation_time_offset;
+	else if (rep->segment_base) pto = rep->segment_base->presentation_time_offset;
+	if (pto || !set) return pto;
 
-	if (ds->set->segment_list) return ds->set->segment_list->presentation_time_offset;
-	if (ds->set->segment_template) return ds->set->segment_template->presentation_time_offset;
+	if (set->segment_list) return set->segment_list->presentation_time_offset;
+	if (set->segment_template) return set->segment_template->presentation_time_offset;
 	return 0;
+}
+
+//what to add to the segment times to count from the start of the period
+static s64 dasher_get_period_shift(GF_DashStream *ds, u64 period_pto)
+{
+	return (s64) gf_timestamp_rescale(ds->presentation_time_offset, ds->timescale, ds->mpd_timescale) - (s64) period_pto;
 }
 
 //remember where the segment times are in the period, purging needs it also when the period is over
 static void dasher_update_period_shift(GF_DashStream *ds)
 {
-	if (!ds->rep) return;
-	ds->rep->period_shift = (s64) gf_timestamp_rescale(ds->presentation_time_offset, ds->timescale, ds->mpd_timescale) - (s64) ds->period_pto;
+	if (ds->rep) ds->rep->period_shift = dasher_get_period_shift(ds, ds->period_pto);
 }
 
 static Bool dasher_scte35_boundary_due(u64 packet_cts, u32 packet_timescale, u32 sap_type, u64 boundary_time)
