@@ -250,20 +250,22 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
 
 		if (type==GF_4CC('c','m','p','d')) {
 			s32 bsize = (u32) size - 12;
-			uncv->nb_comp_defs = gf_bs_read_u32(bs);
-			if (!uncv->nb_comp_defs || has_cmpd
+			//only set the count once the array is allocated, uncv_del relies on it
+			u32 nb_comp_defs = gf_bs_read_u32(bs);
+			if (!nb_comp_defs || has_cmpd
 				|| (bsize<0) || (bsize>gf_bs_available(bs))
-				|| (uncv->nb_comp_defs > bsize / 2)
+				|| (nb_comp_defs > bsize / 2)
 			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
-			uncv->comp_defs = gf_malloc(sizeof(UNCVComponentDefinition) * uncv->nb_comp_defs);
+			uncv->comp_defs = gf_malloc(sizeof(UNCVComponentDefinition) * nb_comp_defs);
 			if (!uncv->comp_defs) {
 				*out_err = GF_OUT_OF_MEM;
 				goto exit;
 			}
-			memset(uncv->comp_defs, 0, sizeof(UNCVComponentDefinition) * uncv->nb_comp_defs);
+			memset(uncv->comp_defs, 0, sizeof(UNCVComponentDefinition) * nb_comp_defs);
+			uncv->nb_comp_defs = nb_comp_defs;
 			for (i=0; i<uncv->nb_comp_defs; i++) {
 				uncv->comp_defs[i].type = gf_bs_read_u16(bs);
 				if (uncv->comp_defs[i].type>=0x8000) {
@@ -274,6 +276,10 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
 			has_cmpd=1;
 		} else if (type==GF_4CC('u','n','c','C')) {
 			s32 bsize = (u32) size - 8;
+			if (has_uncc) {
+				*out_err = GF_NON_COMPLIANT_BITSTREAM;
+				goto exit;
+			}
 			uncv->version = gf_bs_read_u8(bs);
 			uncv->flags = gf_bs_read_int(bs, 24);
 			uncv->profile = gf_bs_read_u32(bs);
@@ -284,22 +290,23 @@ static UNCVConfig *uncv_parse_config(u8 *dsi, u32 dsi_size, GF_Err *out_err)
 				goto uncc_done;
 			}
 
-			uncv->nb_comps = gf_bs_read_u32(bs);
+			u32 nb_comps = gf_bs_read_u32(bs);
 			bsize -= 12 + 24;
-			if (has_uncc || (bsize < 0)
+			if ((bsize < 0)
 				|| (bsize>gf_bs_available(bs))
-				|| (uncv->nb_comps > bsize / 5)
+				|| (nb_comps > bsize / 5)
 			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
 				goto exit;
 			}
-			bsize -= uncv->nb_comps * 5;
-			uncv->comps = gf_malloc(sizeof(UNCVComponentInfo) * uncv->nb_comps);
+			bsize -= nb_comps * 5;
+			uncv->comps = gf_malloc(sizeof(UNCVComponentInfo) * nb_comps);
 			if (!uncv->comps) {
 				*out_err = GF_OUT_OF_MEM;
 				goto exit;
 			}
-			memset(uncv->comps, 0, sizeof(UNCVComponentInfo) * uncv->nb_comps);
+			memset(uncv->comps, 0, sizeof(UNCVComponentInfo) * nb_comps);
+			uncv->nb_comps = nb_comps;
 			for (i=0; i<uncv->nb_comps; i++) {
 				uncv->comps[i].idx = gf_bs_read_u16(bs);
 				uncv->comps[i].bits = 1 + gf_bs_read_u8(bs);
@@ -362,6 +369,8 @@ uncc_done:
 				comp->idx = gf_bs_read_u32(bs);
 				comp->bits = gf_bs_read_u8(bs) + 1;
 				comp->format = gf_bs_read_u8(bs);
+				//used by uncv_get_val to scale palette values
+				comp->max_val = (comp->bits<64) ? (((u64)1<<comp->bits) - 1) : GF_UINT64_MAX;
 				if (!comp->format && (max_bits<comp->bits))
 					max_bits = comp->bits;
 
@@ -401,6 +410,7 @@ uncc_done:
 			uncv->fa_height = gf_bs_read_u16(bs);
 			bsize -= 8;
 			if ((bsize<0) || (bsize>gf_bs_available(bs))
+				|| !uncv->fa_width || !uncv->fa_height
 				|| ((u64)uncv->fa_width * (u64)uncv->fa_height > (u64)bsize / 8)
 			) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
@@ -445,6 +455,7 @@ uncc_done:
 		if (uncv->comps[i].idx>=uncv->nb_comp_defs) {
 			*out_err = GF_NON_COMPLIANT_BITSTREAM;
 			GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[UNCV] Invalid component index %d\n", uncv->comps[i].idx))
+			goto exit;
 		}
 		uncv->comps[i].type = uncv->comp_defs[uncv->comps[i].idx].type;
 		if (uncv->comps[i].type == 10) has_pal = 1;
@@ -478,7 +489,8 @@ uncc_done:
 		for (i=0; i<uncv->palette->nb_comps; i++) {
 			if (uncv->palette->comps[i].idx>=uncv->nb_comp_defs) {
 				*out_err = GF_NON_COMPLIANT_BITSTREAM;
-				GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[UNCV] Invalid component index %d in palette\n", uncv->comps[i].idx))
+				GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[UNCV] Invalid component index %d in palette\n", uncv->palette->comps[i].idx))
+				goto exit;
 			}
 			uncv->palette->comps[i].type = uncv->comp_defs[uncv->palette->comps[i].idx].type;
 			if (uncv->palette->comps[i].type == 10) {
@@ -945,6 +957,7 @@ static GF_Err uncv_config(UNCVDecCtx *ctx, u8 *dsi, u32 dsi_size)
 	ctx->subsample_x = 1;
 	u32 nb_out_comp=0;
 	s32 first_comp_uv_idx = 0;
+	Bool uv_paired = GF_FALSE;
 	if (config->sampling==SAMPLING_411) ctx->subsample_x = 4;
 	else if (config->sampling) ctx->subsample_x = 2;
 
@@ -1024,8 +1037,10 @@ static GF_Err uncv_config(UNCVDecCtx *ctx, u8 *dsi, u32 dsi_size)
 					} else {
 						if (first_comp_uv_idx-1 + 1 != i) {
 							GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[UNCV] Invalid interleave 2 with non-consecutive U and V components"));
+							gf_free(bits);
 							return GF_NON_COMPLIANT_BITSTREAM;
 						}
+						uv_paired = GF_TRUE;
 						bits[0] = comps[first_comp_uv_idx-1].bits;
 						bits[1] = comps[first_comp_uv_idx-1].align_size;
 						bits[2] = comp->bits;
@@ -1084,6 +1099,12 @@ static GF_Err uncv_config(UNCVDecCtx *ctx, u8 *dsi, u32 dsi_size)
 	ctx->row_line_size=0;
 	u32 lsize = uncv_get_line_size(ctx, bits, nb_bits);
 	gf_free(bits);
+
+	//mixed interleave reads the chroma component following the first one
+	if (first_comp_uv_idx && !uv_paired) {
+		GF_LOG(GF_LOG_ERROR, GF_LOG_MEDIA, ("[UNCV] Invalid interleave 2 with a single chroma component\n"));
+		return GF_NON_COMPLIANT_BITSTREAM;
+	}
 
 	if (config->pixel_size &&
 		((config->interleave==INTERLEAVE_PIXEL) || (config->interleave==INTERLEAVE_MULTIY))
@@ -1145,6 +1166,8 @@ static GF_Err uncv_config(UNCVDecCtx *ctx, u8 *dsi, u32 dsi_size)
 	else if (ctx->cfg->fa_map) nb_out_comp += 3;
 	//we always write 3 comp in pixels
 	if (nb_out_comp<ctx->bpp) nb_out_comp = ctx->bpp;
+	//pixel is indexed by p_idx (up to 3 for alpha), including for palette components
+	if (nb_out_comp<4) nb_out_comp = 4;
 
 	ctx->pixel = gf_malloc(sizeof(u8)*nb_out_comp);
 	memset(ctx->pixel, 0, sizeof(u8)*nb_out_comp);
@@ -1366,15 +1389,17 @@ static void uncv_pull_block(UNCVDecCtx *ctx, UNCVConfig *config, BSRead *bsr, u3
 
 	for (i=comp_idx; i< config->nb_comps; ) {
 		UNCVComponentInfo *comp = &config->comps[i];
-		if (bits + comp->bits > ctx->blocksize_bits)
-			break;
-
+		//same accounting as uncv_get_line_size, bits must not exceed the block for the padding below
+		u32 end_bits = bits;
 		if (comp->align_size) {
-			while (bits % 8) bits++;
-			bits += comp->align_size*8;
+			while (end_bits % 8) end_bits++;
+			end_bits += comp->align_size*8;
 		} else {
-			bits += comp->bits;
+			end_bits += comp->bits;
 		}
+		if (end_bits > ctx->blocksize_bits)
+			break;
+		bits = end_bits;
 
 		bsr->block_comps[bk_idx].component = comp;
 		bk_idx++;
@@ -1583,8 +1608,11 @@ static void read_pixel_interleave_comp_yuv_420(UNCVDecCtx *ctx, UNCVConfig *conf
 	Bool pull_uv = (x % ctx->subsample_x) ? GF_FALSE : GF_TRUE;
 	if (y%2) {
 		pull_uv = GF_FALSE;
-		ctx->pixel[1] = out_data[offset - ctx->stride + 1];
-		ctx->pixel[2] = out_data[offset - ctx->stride + 2];
+		//no chroma in output if less than 3 bytes per pixel
+		if (ctx->bpp>2) {
+			ctx->pixel[1] = out_data[offset - ctx->stride + 1];
+			ctx->pixel[2] = out_data[offset - ctx->stride + 2];
+		}
 	}
 
 	for (u32 i=0; i<config->nb_comps; i++) {
@@ -1599,8 +1627,11 @@ static void read_pixel_interleave_mixed(UNCVDecCtx *ctx, UNCVConfig *config, u32
 	Bool pull_uv = (x % ctx->subsample_x) ? GF_FALSE : GF_TRUE;
 	if ((config->sampling==SAMPLING_420) && (y%2)) {
 		pull_uv = GF_FALSE;
-		ctx->pixel[1] = out_data[offset - ctx->stride + 1];
-		ctx->pixel[2] = out_data[offset - ctx->stride + 2];
+		//no chroma in output if less than 3 bytes per pixel
+		if (ctx->bpp>2) {
+			ctx->pixel[1] = out_data[offset - ctx->stride + 1];
+			ctx->pixel[2] = out_data[offset - ctx->stride + 2];
+		}
 	}
 
 	for (u32 i=0; i<config->nb_comps; i++) {
