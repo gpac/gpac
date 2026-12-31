@@ -9238,6 +9238,15 @@ u64 dasher_translate_cts(GF_DashStream *ds, u64 cts)
 	return cts;
 }
 
+//presentation time of a CTS once the skip (negative delay) is applied. The samples skipped at the start (audio priming)
+//are before the start of the presentation, which cannot be negative: the stream then starts at 0
+static GFINLINE
+u64 dasher_apply_skip(u64 cts, s64 pts_minus_cts)
+{
+	if (pts_minus_cts >= 0) return cts;
+	return (cts > (u64) -pts_minus_cts) ? (cts + pts_minus_cts) : 0;
+}
+
 /* An SCTE section carries 33-bit source PTS in 90 kHz ticks. Unlike an MPD
  * segment timestamp, this is not yet relative to a representation's CTS
  * origin. Translate using the SAME function as the media packets. */
@@ -10698,8 +10707,7 @@ static GF_Err dasher_process(GF_Filter *filter)
 			if (ts != GF_FILTER_NO_TS) {
 				//only adjust if delay is negative (skip), otherwise (delay) keep min ts as is.
 				//Not doing so will set the rep PTO to the delay, canceling the delay ...
-				if (ds->pts_minus_cts<0)
-					ts = ts + ds->pts_minus_cts;
+				ts = dasher_apply_skip(ts, ds->pts_minus_cts);
 				//a minimum of 0 is a valid one, check the timescale to know if a minimum is set
 				if (!min_timescale || gf_timestamp_less(ts, ds->timescale, min_ts, min_timescale)) {
 					min_ts = ts;
