@@ -442,6 +442,7 @@ unittest(dasher_period_end_kept_in_state)
 	//nor the place of the segment times in the period: with this one, the first segment is 40 ms after its start
 	rep.period_shift = 1;
 	dasher_reload_times(&reloaded, &rep, NULL);
+	assert_equal(rep.timescale, reloaded.timescale, "%u");
 	assert_equal((s64) dasher_translate_cts(&reloaded, 10080) + rep.period_shift, (s64)40, LLD);
 	//a period starting 6 s earlier
 	tpl.presentation_time_offset = 4000;

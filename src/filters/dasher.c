@@ -7018,6 +7018,8 @@ static void dasher_reload_times(GF_DashStream *ds, GF_MPD_Representation *rep, G
 		ds->end_pts.num = state->est_next_dts + ds->presentation_time_offset;
 		ds->end_pts.den = ds->timescale;
 		rep->period_shift = dasher_get_period_shift(ds);
+		//purging needs it, also when no new segment sets it
+		rep->timescale = ds->timescale;
 	}
 	ds->current_end_pts = ds->end_pts;
 }
