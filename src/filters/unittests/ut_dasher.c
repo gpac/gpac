@@ -328,12 +328,57 @@ unittest(dasher_period_end_from_period_start)
 			ds.first_dts = cases[i].first_dts * 12;
 			ds.pts_minus_cts = cases[i].pts_minus_cts * 12;
 			ds.presentation_time_offset = dasher_get_time_origin(&ds, ds.first_cts + ds.pts_minus_cts);
+			ds.period_pto = gf_timestamp_rescale(cases[i].period_pto_ms, 1000, ds.mpd_timescale);
 			//5 s of media
-			ds.max_period_dur = gf_timestamp_rescale(dasher_translate_cts(&ds, ds.first_cts + 60000), ds.timescale, 1000);
-			ds.period_shift = dasher_get_period_shift(&ds, gf_timestamp_rescale(cases[i].period_pto_ms, 1000, ds.mpd_timescale));
+			dasher_update_end_pts(&ds, dasher_translate_cts(&ds, ds.first_cts + 60000) + ds.presentation_time_offset, ds.timescale);
+			ds.end_pts = ds.current_end_pts;
 			assert_equal(dasher_get_period_end(&ds), cases[i].expected_end_ms, LLU);
 		}
 	}
+}
+
+//streams muxed together: the period lasts until the end of the one that ends last
+unittest(dasher_period_end_of_muxed_streams)
+{
+	GF_DashStream ds = {0};
+	ds.timescale = 12800;
+	ds.mpd_timescale = 12800;
+	//video from 2 s to 7 s
+	dasher_update_end_pts(&ds, 7*12800, 12800);
+	//audio from 0 s to 7 s, then the same with a longer audio
+	dasher_update_end_pts(&ds, 7*48000, 48000);
+	ds.end_pts = ds.current_end_pts;
+	assert_equal(dasher_get_period_end(&ds), (u64)7000, LLU);
+	dasher_update_end_pts(&ds, 8*48000, 48000);
+	//only what is in a complete segment counts
+	assert_equal(dasher_get_period_end(&ds), (u64)7000, LLU);
+	ds.end_pts = ds.current_end_pts;
+	assert_equal(dasher_get_period_end(&ds), (u64)8000, LLU);
+	//exact when neither timescale can express the other time: 12.5 s in 1/20 s, from 1.04 s in 1/25 s
+	ds.end_pts.num = 250;
+	ds.end_pts.den = 20;
+	ds.mpd_timescale = 25;
+	ds.period_pto = 0;
+	assert_equal(dasher_get_period_end(&ds), (u64)12500, LLU);
+	ds.period_pto = 26;
+	assert_equal(dasher_get_period_end(&ds), (u64)11460, LLU);
+	//high timescales
+	ds.end_pts.num = (u64) 7*4000000 + 3840000;
+	ds.end_pts.den = 4000000;
+	ds.mpd_timescale = 4000000;
+	ds.period_pto = 4000000;
+	assert_equal(dasher_get_period_end(&ds), (u64)6960, LLU);
+	ds.end_pts.num = (s64) 1000000000 * 3600 + 500000000;
+	ds.end_pts.den = 1000000000;
+	ds.mpd_timescale = 90000;
+	ds.period_pto = 0;
+	assert_equal(dasher_get_period_end(&ds), (u64)3600500, LLU);
+	//a period cannot end before it starts
+	ds.end_pts.num = 250;
+	ds.end_pts.den = 20;
+	ds.mpd_timescale = 25;
+	ds.period_pto = 25*13;
+	assert_equal(dasher_get_period_end(&ds), (u64)0, LLU);
 }
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
@@ -347,4 +392,5 @@ unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segme
 unittest_disabled(dasher_period_minimum_with_skipped_samples, "DASH segmenter disabled")
 unittest_disabled(dasher_time_origin_counts_first_pts_once, "DASH segmenter disabled")
 unittest_disabled(dasher_period_end_from_period_start, "DASH segmenter disabled")
+unittest_disabled(dasher_period_end_of_muxed_streams, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER

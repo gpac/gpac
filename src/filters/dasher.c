@@ -577,9 +577,10 @@ typedef struct _dash_stream
 
 	u64 last_min_segment_start_time;
 	Bool stl;
-	//period time of segment time 0, in MPD timescale: positive if the stream starts after the period, negative if the
-	//segment times do not start at 0
-	s64 period_shift;
+	//start of the period (PTO), in MPD timescale
+	u64 period_pto;
+	//presentation time at which the stream ends, streams muxed with it included: so far, and at the end of the last segment
+	GF_Fraction64 current_end_pts, end_pts;
 
 	Bool set_period_switch;
 	u32 all_stsd_crc;
@@ -599,6 +600,9 @@ static void dasher_update_rep(GF_DasherCtx *ctx, GF_DashStream *ds);
 static void dasher_reset_stream(GF_Filter *filter, GF_DashStream *ds, Bool is_destroy);
 static void dasher_scte35_clear_schedule(GF_DashStream *ds);
 static void dasher_update_period_duration(GF_DasherCtx *ctx, Bool is_period_switch);
+static u64 dasher_get_pto(GF_DashStream *ds);
+static GFINLINE u64 dasher_get_period_end(GF_DashStream *ds);
+static GFINLINE void dasher_update_end_pts(GF_DashStream *base_ds, u64 end_pts, u32 timescale);
 static GF_Err dasher_setup_period(GF_Filter *filter, GF_DasherCtx *ctx, GF_DashStream *for_ds);
 static GF_Err dasher_setup_profile(GF_DasherCtx *ctx);
 static void dasher_inject_eods(GF_DasherCtx *ctx, GF_DashStream *ds, Bool forced);
@@ -5532,7 +5536,8 @@ static void dasher_purge_rep(GF_DasherCtx *ctx, GF_MPD_Representation *rep, GF_M
 		else if (active_ds && gf_list_find(active_ds->pending_segment_states, sctx)>=0) {
 			keep_seg = GF_TRUE;
 		} else {
-			time = (Double) sctx->time;
+			//segment times are not counted from the start of the period
+			time = (Double) sctx->time + (Double) rep->period_shift;
 			time /= mpd_timescale;
 			dur = (Double) sctx->dur;
 			dur /= mpd_timescale;
@@ -5715,7 +5720,7 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 		if (!ds->rep) continue;
 		if (!ds->rep->state_seg_list) continue;
 
-		Double max_ptime = (Double) ds->max_period_dur;
+		Double max_ptime = (Double) dasher_get_period_end(ds);
 		max_ptime /= 1000;
 		//don't try to suppress last segment
 		if (min_valid_mpd_time_current < max_ptime)
@@ -5748,8 +5753,28 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 static GFINLINE
 u64 dasher_get_period_end(GF_DashStream *ds)
 {
-	s64 end_time = (s64) ds->max_period_dur + gf_timestamp_rescale_signed(ds->period_shift, ds->mpd_timescale, 1000);
-	return (end_time > 0) ? (u64) end_time : 0;
+	u64 a, b, end_mul, pto_mul, scale;
+	s64 secs, frac;
+	//no packet yet
+	if (!ds->end_pts.den || !ds->mpd_timescale) return ds->max_period_dur;
+	//neither timescale may be able to express the other time: subtract the fractions of a second in their least common multiple
+	a = ds->end_pts.den;
+	b = ds->mpd_timescale;
+	while (b) {
+		u64 rem = a % b;
+		a = b;
+		b = rem;
+	}
+	end_mul = ds->mpd_timescale / a;
+	pto_mul = ds->end_pts.den / a;
+	scale = ds->end_pts.den * end_mul;
+	secs = (s64) (ds->end_pts.num / ds->end_pts.den) - (s64) (ds->period_pto / ds->mpd_timescale);
+	frac = (s64) (ds->end_pts.num % ds->end_pts.den * end_mul) - (s64) (ds->period_pto % ds->mpd_timescale * pto_mul);
+	if (frac < 0) {
+		secs--;
+		frac += scale;
+	}
+	return (secs >= 0) ? ((u64) secs * 1000 + (u64) frac * 1000 / scale) : 0;
 }
 
 static void dasher_update_period_duration(GF_DasherCtx *ctx, Bool is_period_switch)
@@ -6754,7 +6779,9 @@ static void dasher_reset_stream(GF_Filter *filter, GF_DashStream *ds, Bool is_de
 	ds->nb_sap_4 = 0;
 	ds->pid_id = 0;
 	ds->force_timescale = 0;
-	ds->period_shift = 0;
+	ds->period_pto = 0;
+	ds->current_end_pts.num = ds->end_pts.num = 0;
+	ds->current_end_pts.den = ds->end_pts.den = 0;
 	ds->set = NULL;
 	ds->owns_set = GF_FALSE;
 	ds->rep = NULL;
@@ -6812,6 +6839,8 @@ void dasher_context_update_period_end(GF_DasherCtx *ctx)
 			ds->rep->dasher_ctx->next_seg_start = ds->next_seg_start;
 			ds->rep->dasher_ctx->first_cts = ds->first_cts;
 			ds->rep->dasher_ctx->first_dts = ds->first_dts;
+			//before the first packet this holds the time of the dropped ones
+			ds->rep->dasher_ctx->time_origin = ds->rep_init ? ds->presentation_time_offset : 0;
 			ds->rep->dasher_ctx->ts_offset = ds->ts_offset;
 			ds->rep->dasher_ctx->segs_purged = ds->nb_segments_purged;
 			ds->rep->dasher_ctx->dur_purged = ds->dur_purged;
@@ -7176,6 +7205,7 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 			ds->adjusted_next_seg_start = ds->next_seg_start;
 			ds->first_cts = rep->dasher_ctx->first_cts;
 			ds->first_dts = rep->dasher_ctx->first_dts;
+			ds->presentation_time_offset = rep->dasher_ctx->time_origin;
 			ds->ts_offset = rep->dasher_ctx->ts_offset;
 			ds->est_next_dts = rep->dasher_ctx->est_next_dts;
 			//with keep_ts, timestamps are trusted to continue the previous timeline: seed last_dts with the
@@ -7191,8 +7221,11 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 			ds->cumulated_subdur = rep->dasher_ctx->cumulated_subdur;
 			//seed max period duration with the reloaded timeline end, otherwise the period duration collapses
 			//to 0 if the period ends before any new packet is processed (e.g. period switch at first packet)
-			if (ds->est_next_dts && ds->timescale)
+			if (ds->est_next_dts && ds->timescale) {
 				ds->max_period_dur = ds->current_max_period_dur = gf_timestamp_rescale(ds->est_next_dts, ds->timescale, 1000);
+				dasher_update_end_pts(ds, ds->est_next_dts + ds->presentation_time_offset, ds->timescale);
+				ds->end_pts = ds->current_end_pts;
+			}
 			ds->rep_init = GF_TRUE;
 			ds->subdur_done = rep->dasher_ctx->subdur_forced ? GF_TRUE : GF_FALSE;
 			ds->subdur_forced_use_period_dur = 0;
@@ -7233,6 +7266,7 @@ static GF_Err dasher_reload_context(GF_Filter *filter, GF_DasherCtx *ctx)
 			ds->rep_id = gf_strdup(rep->id);
 
 			ds->set = set;
+			ds->period_pto = dasher_get_pto(ds);
 			rep->playback.udta = ds;
 			if (ds->owns_set)
 				set->udta = ds;
@@ -8500,6 +8534,9 @@ static GF_Err dasher_setup_period(GF_Filter *filter, GF_DasherCtx *ctx, GF_DashS
 		ds->segment_started = GF_FALSE;
 		ds->seg_number = ds->startNumber;
 		ds->first_cts = ds->first_dts = ds->max_period_dur = ds->current_max_period_dur = 0;
+		ds->period_pto = 0;
+		ds->current_end_pts.num = ds->end_pts.num = 0;
+		ds->current_end_pts.den = ds->end_pts.den = 0;
 
 		//simulate N loops of the source
 		if (ctx->nb_secs_to_discard) {
@@ -8627,7 +8664,7 @@ static void dasher_insert_timeline_entry(GF_DasherCtx *ctx, GF_DashStream *ds, B
 				if (ds->set->segment_template) {
 					ds->set->segment_template->start_number = (u32) -1;
 					ds->set->segment_template->timescale = ds->mpd_timescale;
-					ds->set->segment_template->presentation_time_offset = pto;
+					ds->set->segment_template->presentation_time_offset = ds->period_pto;
 				}
 				new_tl = GF_TRUE;
 			}
@@ -8640,7 +8677,7 @@ static void dasher_insert_timeline_entry(GF_DasherCtx *ctx, GF_DashStream *ds, B
 				if (ds->set->segment_list) {
 					ds->set->segment_list->start_number = (u32) -1;
 					ds->set->segment_list->timescale = ds->mpd_timescale;
-					ds->set->segment_list->presentation_time_offset = pto;
+					ds->set->segment_list->presentation_time_offset = ds->period_pto;
 				}
 				new_tl = GF_TRUE;
 			}
@@ -8984,6 +9021,7 @@ static void dasher_flush_segment(GF_DasherCtx *ctx, GF_DashStream *ds, Bool is_l
 
 		//store max duration in period at end of segment
 		ds->max_period_dur = ds->current_max_period_dur;
+		ds->end_pts = ds->current_end_pts;
 
 		if (ctx->do_m3u8 && !(ds->stream_type == GF_STREAM_TEXT && ctx->rawsub)) {
 			u64 segdur = base_ds->first_cts_in_next_seg - ds->first_cts_in_seg;
@@ -9280,11 +9318,16 @@ u64 dasher_get_time_origin(GF_DashStream *ds, u64 first_pts)
 	return (first_pts > first_time) ? (first_pts - first_time) : 0;
 }
 
-//where the segment time 0 is in the period, given the time origin of the stream and the start of the period (PTO)
+//streams muxed together do not start at the same time, their ends can only be compared as presentation times
 static GFINLINE
-s64 dasher_get_period_shift(GF_DashStream *ds, u64 period_pto)
+void dasher_update_end_pts(GF_DashStream *base_ds, u64 end_pts, u32 timescale)
 {
-	return (s64) gf_timestamp_rescale(ds->presentation_time_offset, ds->timescale, ds->mpd_timescale) - (s64) period_pto;
+	if (!base_ds->current_end_pts.den
+		|| gf_timestamp_greater(end_pts, timescale, base_ds->current_end_pts.num, base_ds->current_end_pts.den)
+	) {
+		base_ds->current_end_pts.num = end_pts;
+		base_ds->current_end_pts.den = timescale;
+	}
 }
 
 /* An SCTE section carries 33-bit source PTS in 90 kHz ticks. Unlike an MPD
@@ -10033,7 +10076,7 @@ static Bool dasher_check_loop(GF_DasherCtx *ctx, GF_DashStream *ds)
 		if (a_ds->subdur_done && !ctx->sflush) {
 			a_ds->subdur_done = GF_FALSE;
 			//remember the max period dur before this forced segment generation
-			a_ds->subdur_forced_use_period_dur = a_ds->max_period_dur;
+			a_ds->subdur_forced_use_period_dur = dasher_get_period_end(a_ds);
 		}
 
 		//wait for each input to query loop
@@ -10336,6 +10379,7 @@ static void dasher_send_empty_segment(GF_DasherCtx *ctx, GF_DashStream *ds)
 
 static void dasher_set_pto(GF_DashStream *ds, u64 pto_adj)
 {
+	ds->period_pto = pto_adj;
 	if (ds->rep->segment_list)
 		ds->rep->segment_list->presentation_time_offset = pto_adj;
 	else if (ds->rep->segment_template)
@@ -10348,6 +10392,23 @@ static void dasher_set_pto(GF_DashStream *ds, u64 pto_adj)
 		ds->rep->segment_base->presentation_time_offset = pto_adj;
 		ds->rep->segment_base->timescale = ds->mpd_timescale;
 	}
+}
+
+static u64 dasher_get_pto(GF_DashStream *ds)
+{
+	if (ds->rep->segment_list) return ds->rep->segment_list->presentation_time_offset;
+	if (ds->rep->segment_template) return ds->rep->segment_template->presentation_time_offset;
+	if (ds->set->segment_template) return ds->set->segment_template->presentation_time_offset;
+	if (ds->set->segment_list) return ds->set->segment_list->presentation_time_offset;
+	if (ds->rep->segment_base) return ds->rep->segment_base->presentation_time_offset;
+	return 0;
+}
+
+//remember where the segment times are in the period, purging needs it also when the period is over
+static void dasher_update_period_shift(GF_DashStream *ds)
+{
+	if (!ds->rep) return;
+	ds->rep->period_shift = (s64) gf_timestamp_rescale(ds->presentation_time_offset, ds->timescale, ds->mpd_timescale) - (s64) ds->period_pto;
 }
 
 static Bool dasher_scte35_boundary_due(u64 packet_cts, u32 packet_timescale, u32 sap_type, u64 boundary_time)
@@ -11099,6 +11160,7 @@ static GF_Err dasher_process(GF_Filter *filter)
 
 			if (!ds->rep_init) {
 				u32 set_start_with_sap;
+				u64 dropped_ts;
 				u64 period_pto = 0;
 				//for video, resync on sap 1 or 2 if not full profile
 				if ((ds->stream_type==GF_STREAM_VISUAL) && (ctx->profile != GF_DASH_PROFILE_FULL)) {
@@ -11121,6 +11183,10 @@ static GF_Err dasher_process(GF_Filter *filter)
 				//ast was reset, resetup
 				if (!ctx->mpd->availabilityStartTime)
 					ctx->mpd->availabilityStartTime = dasher_get_utc(ctx);
+
+				//segment times start at the first packet we keep, the period at the first packet received
+				dropped_ts = ds->presentation_time_offset;
+				ds->presentation_time_offset = ((s64) cts + ds->pts_minus_cts > 0) ? (cts + ds->pts_minus_cts) : 0;
 
 				set_start_with_sap = ctx->sseg ? base_ds->set->subsegment_starts_with_sap : base_ds->set->starts_with_sap;
 				if (!ds->muxed_base) {
@@ -11155,10 +11221,8 @@ static GF_Err dasher_process(GF_Filter *filter)
 
 					check_ts = cts;
 					//in case we dropped frames
-					if (ds->presentation_time_offset)
-						check_ts = ds->presentation_time_offset - 1;
-					//segment times start at the first packet we keep, the period at the first packet received
-					ds->presentation_time_offset = ((s64) cts + ds->pts_minus_cts > 0) ? (cts + ds->pts_minus_cts) : 0;
+					if (dropped_ts)
+						check_ts = dropped_ts - 1;
 
 					if ((s64) check_ts + ds->pts_minus_cts > 0) {
 						//min PTS detected in period, or min cts in period if set
@@ -11189,8 +11253,7 @@ static GF_Err dasher_process(GF_Filter *filter)
 				ds->first_cts = cts;
 				ds->first_dts = dts;
 				ds->presentation_time_offset = dasher_get_time_origin(ds, ds->presentation_time_offset);
-				if (!ds->muxed_base)
-					ds->period_shift = dasher_get_period_shift(ds, period_pto);
+				dasher_update_period_shift(ds);
 				if (ctx->do_index) {
 					ds->rep->segment_list->first_cts_offset = (s32) ((s64) ds->first_cts - (s64) ds->first_dts);
 				}
@@ -11212,7 +11275,7 @@ static GF_Err dasher_process(GF_Filter *filter)
 				if ((ds->pts_minus_cts<0) && (pto>=-ds->pts_minus_cts))
 					pto -= -ds->pts_minus_cts;
 				dasher_set_pto(ds, pto);
-				ds->period_shift = dasher_get_period_shift(ds, pto);
+				dasher_update_period_shift(ds);
 			}
 
 			if (ds->ts_offset) {
@@ -11841,6 +11904,8 @@ static GF_Err dasher_process(GF_Filter *filter)
 				u64 ncts = cts + (split_dur ? split_dur : dur);
 				if (ncts>ds->est_first_cts_in_next_seg)
 					ds->est_first_cts_in_next_seg = ncts;
+
+				dasher_update_end_pts(base_ds, ncts + ds->presentation_time_offset, ds->timescale);
 
 				ncts = gf_timestamp_rescale(ncts, ds->timescale, 1000);
 				if (ncts > base_ds->current_max_period_dur)
