@@ -278,7 +278,8 @@ unittest(dasher_time_origin_counts_first_pts_once)
 		{ 6000, 0, 175920, 181920}, /* delay */
 		{    0, 0,   -312, 0},      /* audio priming */
 		{96000, 90000, -6000, 90000},
-		{96000, 90000,     0, 96000}
+		{96000, 90000,     0, 96000},
+		{96000, 96000,  -312, 95688} /* joined after its start, first sample presented before its DTS */
 	};
 	u32 i;
 	for (i=0; i<GF_ARRAY_LENGTH(cases); i++) {
@@ -292,6 +293,9 @@ unittest(dasher_time_origin_counts_first_pts_once)
 		origin = dasher_get_time_origin(&ds, first_pts);
 		assert_equal(origin, cases[i].expected_origin, LLU);
 		assert_equal(dasher_translate_cts(&ds, ds.first_cts) + origin, first_pts, LLU);
+		//and it holds for the samples that follow
+		if (pts>=0)
+			assert_equal(dasher_translate_cts(&ds, ds.first_cts + 96000) + origin, first_pts + 96000, LLU);
 	}
 }
 #else

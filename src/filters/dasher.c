@@ -9216,6 +9216,16 @@ static char *dasher_strip_base(GF_DasherCtx *ctx, GF_DashStream *ds, char *seg_u
 	return url;
 }
 
+//with a skip, segment times count from the first DTS, or from the first presentation time when that one is earlier:
+//in a stream joined after its start, the first samples are presented before their DTS
+static GFINLINE
+u64 dasher_get_skip_base(u64 first_cts, u64 first_dts, s64 pts_minus_cts)
+{
+	s64 first_pts = (s64) first_cts + pts_minus_cts;
+	if (first_pts < 0) first_pts = 0;
+	return MIN(first_dts, (u64) first_pts);
+}
+
 static GFINLINE
 u64 dasher_translate_cts(GF_DashStream *ds, u64 cts)
 {
@@ -9224,8 +9234,9 @@ u64 dasher_translate_cts(GF_DashStream *ds, u64 cts)
 	} else if (cts < ds->first_dts) {
 		cts = 0;
 	} else if (ds->pts_minus_cts<0) {
-		if ((s64) (cts - ds->first_dts) >= -ds->pts_minus_cts) {
-			cts = cts - ds->first_dts + ds->pts_minus_cts;
+		u64 base = dasher_get_skip_base(ds->first_cts, ds->first_dts, ds->pts_minus_cts);
+		if ((s64) (cts - base) >= -ds->pts_minus_cts) {
+			cts = cts - base + ds->pts_minus_cts;
 		} else {
 			cts = 0;
 		}
@@ -9274,8 +9285,9 @@ static u64 dasher_scte35_translate_event(u64 scte_pts90k, u32 source_timescale,
     } else if (cts < first_dts) {
         cts = 0;
     } else if (pts_minus_cts < 0) {
-        if ((s64)(cts - first_dts) >= -pts_minus_cts)
-            cts = cts - first_dts + pts_minus_cts;
+        u64 base = dasher_get_skip_base(first_cts, first_dts, pts_minus_cts);
+        if ((s64)(cts - base) >= -pts_minus_cts)
+            cts = cts - base + pts_minus_cts;
         else
             cts = 0;
     } else if (cts < first_cts) {
