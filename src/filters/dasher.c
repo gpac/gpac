@@ -352,6 +352,8 @@ typedef struct
 	u32 index_max_seg_dur;
 	u64 index_media_duration;
 	GF_Fraction64 min_cts_period;
+	//clock at which we started waiting for a packet on every stream to compute min_cts_period, 0 if not waiting
+	u32 min_cts_wait_start;
 
 	u32 from_index;
 	u32 def_template;
@@ -10728,12 +10730,23 @@ static GF_Err dasher_process(GF_Filter *filter)
 		}
 		//wait unless a packet we hold blocks its source, which may then never deliver the missing ones,
 		//or the session is being closed (dynlast marks the streams done without using their packets)
-		if (wait_pck && !blocking_ref && (ctx->dmode != GF_MPD_TYPE_DYNAMIC_LAST)) return GF_OK;
+		if (wait_pck && !blocking_ref && (ctx->dmode != GF_MPD_TYPE_DYNAMIC_LAST)) {
+			if (!ctx->min_cts_wait_start) ctx->min_cts_wait_start = MAX(gf_sys_clock(), 1);
+			//same limit as the MP4 muxer: a stream may be declared and never sent, or its source blocked by the packets we hold
+			if (gf_sys_clock() - ctx->min_cts_wait_start <= 10000) {
+				//the packets we hold stay pending: without a delay we would be called again at once until the missing one arrives
+				//(the scheduler counts in ms and runs a task due in less than 1 ms at once)
+				gf_filter_ask_rt_reschedule(filter, 10000);
+				return GF_OK;
+			}
+			GF_LOG(GF_LOG_WARNING, GF_LOG_DASH, ("[Dasher] No packet on one or more streams after 10s, computing period start without them\n"));
+		}
 		if (count) {
 			if (num_ready < num_blocked) return GF_OK;
 		}
 		ctx->min_cts_period.num = min_ts;
 		ctx->min_cts_period.den = min_timescale;
+		ctx->min_cts_wait_start = 0;
 
 		if (ctx->force_period_switch)
 			count = gf_list_count(ctx->current_period->streams);
