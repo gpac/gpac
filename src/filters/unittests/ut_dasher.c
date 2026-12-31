@@ -299,6 +299,42 @@ unittest(dasher_time_origin_counts_first_pts_once)
 			assert_equal(dasher_translate_cts(&ds, ds.first_cts + 96000) + origin, first_pts + 96000, LLU);
 	}
 }
+
+//a period lasts until the end of its last segment, whatever the segment times are counted from
+unittest(dasher_period_end_from_period_start)
+{
+	static const struct {
+		u64 first_cts, first_dts;
+		s64 pts_minus_cts;
+		u64 period_pto_ms;
+		u64 expected_end_ms;
+	} cases[] = {
+		{10080, 10000,  -40, 10000, 5040}, /* joined period, skip shorter than the composition offset */
+		{10080, 10000,  -80, 10000, 5000}, /* skip equal to the composition offset */
+		{10080, 10000,    0, 10000, 5080},
+		{10000, 10000,  -20,  9980, 5000}, /* first sample presented before its DTS */
+		{   80,     0,  -40,    40, 5000}, /* period starting with the stream, at 40 ms */
+		{ 1960,  1960,    0,    40, 6920}  /* stream starting 1920 ms after the period */
+	};
+	//same as the source timescale, and different
+	static const u32 mpd_timescales[] = {12000, 1000, 90000};
+	u32 i, j;
+	for (i=0; i<GF_ARRAY_LENGTH(cases); i++) {
+		for (j=0; j<GF_ARRAY_LENGTH(mpd_timescales); j++) {
+			GF_DashStream ds = {0};
+			ds.timescale = 12000;
+			ds.mpd_timescale = mpd_timescales[j];
+			ds.first_cts = cases[i].first_cts * 12;
+			ds.first_dts = cases[i].first_dts * 12;
+			ds.pts_minus_cts = cases[i].pts_minus_cts * 12;
+			ds.presentation_time_offset = dasher_get_time_origin(&ds, ds.first_cts + ds.pts_minus_cts);
+			//5 s of media
+			ds.max_period_dur = gf_timestamp_rescale(dasher_translate_cts(&ds, ds.first_cts + 60000), ds.timescale, 1000);
+			ds.period_shift = dasher_get_period_shift(&ds, gf_timestamp_rescale(cases[i].period_pto_ms, 1000, ds.mpd_timescale));
+			assert_equal(dasher_get_period_end(&ds), cases[i].expected_end_ms, LLU);
+		}
+	}
+}
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -310,4 +346,5 @@ unittest_disabled(dasher_scte35_f16_independent_rendition_origins, "DASH segment
 unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segmenter disabled")
 unittest_disabled(dasher_period_minimum_with_skipped_samples, "DASH segmenter disabled")
 unittest_disabled(dasher_time_origin_counts_first_pts_once, "DASH segmenter disabled")
+unittest_disabled(dasher_period_end_from_period_start, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER
