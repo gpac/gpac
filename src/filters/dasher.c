@@ -9247,6 +9247,15 @@ u64 dasher_apply_skip(u64 cts, s64 pts_minus_cts)
 	return (cts > (u64) -pts_minus_cts) ? (cts + pts_minus_cts) : 0;
 }
 
+//what to add to the times given by dasher_translate_cts to get presentation times. These times do not always start at 0
+//(with a skip they count from the first DTS), so remove what they already hold of the first presentation time
+static GFINLINE
+u64 dasher_get_time_origin(GF_DashStream *ds, u64 first_pts)
+{
+	u64 first_time = dasher_translate_cts(ds, ds->first_cts);
+	return (first_pts > first_time) ? (first_pts - first_time) : 0;
+}
+
 /* An SCTE section carries 33-bit source PTS in 90 kHz ticks. Unlike an MPD
  * segment timestamp, this is not yet relative to a representation's CTS
  * origin. Translate using the SAME function as the media packets. */
@@ -11152,6 +11161,7 @@ static GF_Err dasher_process(GF_Filter *filter)
 
 				ds->first_cts = cts;
 				ds->first_dts = dts;
+				ds->presentation_time_offset = dasher_get_time_origin(ds, ds->presentation_time_offset);
 				if (ctx->do_index) {
 					ds->rep->segment_list->first_cts_offset = (s32) ((s64) ds->first_cts - (s64) ds->first_dts);
 				}

@@ -264,6 +264,36 @@ unittest(dasher_period_minimum_with_skipped_samples)
 	assert_equal(dasher_apply_skip(6000, 0), (u64)6000, LLU);
 	assert_equal(dasher_apply_skip(6000, 175920), (u64)6000, LLU); /* a delay is not applied */
 }
+
+//first presentation time = segment time + origin, whatever the segment times are counted from
+unittest(dasher_time_origin_counts_first_pts_once)
+{
+	static const struct {
+		u64 first_cts, first_dts;
+		s64 pts_minus_cts;
+		u64 expected_origin;
+	} cases[] = {
+		{ 6000, 0,  -6000, 0},      /* edit equal to the composition offset */
+		{ 6000, 0,  -4080, 0},      /* shorter edit, presented at 1920 */
+		{ 6000, 0, 175920, 181920}, /* delay */
+		{    0, 0,   -312, 0},      /* audio priming */
+		{96000, 90000, -6000, 90000},
+		{96000, 90000,     0, 96000}
+	};
+	u32 i;
+	for (i=0; i<GF_ARRAY_LENGTH(cases); i++) {
+		GF_DashStream ds = {0};
+		s64 pts = (s64) cases[i].first_cts + cases[i].pts_minus_cts;
+		u64 first_pts = (pts>0) ? (u64) pts : 0;
+		u64 origin;
+		ds.first_cts = cases[i].first_cts;
+		ds.first_dts = cases[i].first_dts;
+		ds.pts_minus_cts = cases[i].pts_minus_cts;
+		origin = dasher_get_time_origin(&ds, first_pts);
+		assert_equal(origin, cases[i].expected_origin, LLU);
+		assert_equal(dasher_translate_cts(&ds, ds.first_cts) + origin, first_pts, LLU);
+	}
+}
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -274,4 +304,5 @@ unittest_disabled(dasher_scte35_live_history_bounded_and_stale_replay, "DASH seg
 unittest_disabled(dasher_scte35_f16_independent_rendition_origins, "DASH segmenter disabled")
 unittest_disabled(dasher_scte35_mpd_scale_and_no_duplicate_boundary, "DASH segmenter disabled")
 unittest_disabled(dasher_period_minimum_with_skipped_samples, "DASH segmenter disabled")
+unittest_disabled(dasher_time_origin_counts_first_pts_once, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER
