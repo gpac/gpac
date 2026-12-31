@@ -568,6 +568,10 @@ typedef struct
 	u64 time_origin;
 	/*! period time of segment time 0, in MPD timescale*/
 	s64 period_shift;
+	/*! presentation time of the end of the last complete segment, in s, all streams of a multiplex representation included*/
+	GF_Fraction64 end_pts;
+	/*! timescale of the stream, in which the segment durations are*/
+	u32 timescale;
 } GF_DASH_SegmenterContext;
 
 /*! fragment context info for LL-HLS*/

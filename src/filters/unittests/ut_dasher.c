@@ -380,6 +380,127 @@ unittest(dasher_period_end_of_muxed_streams)
 	ds.period_pto = 25*13;
 	assert_equal(dasher_get_period_end(&ds), (u64)0, LLU);
 }
+
+//the end of the last complete segment is saved as it is: it cannot be computed from the next DTS
+unittest(dasher_period_end_kept_in_state)
+{
+	GF_DasherCtx ctx = {0};
+	GF_DasherPeriod period = {0};
+	GF_DashStream ds = {0}, reloaded = {0};
+	GF_MPD mpd = {0};
+	GF_MPD_Representation rep = {0};
+	GF_DASH_SegmenterContext state = {0};
+	period.streams = gf_list_new();
+	gf_list_add(period.streams, &ds);
+	ctx.mpd = &mpd;
+	ctx.current_period = &period;
+	state.init_seg = state.src_url = state.template_seg = (char *) "";
+	rep.dasher_ctx = &state;
+
+	//first sample at CTS 10.08 s and DTS 10 s, skip of 40 ms, period starting at 10 s
+	ds.rep = &rep;
+	ds.rep_init = GF_TRUE;
+	ds.timescale = ds.mpd_timescale = 1000;
+	ds.first_cts = 10080;
+	ds.first_dts = 10000;
+	ds.pts_minus_cts = -40;
+	ds.period_pto = 10000;
+	ds.presentation_time_offset = dasher_get_time_origin(&ds, 10040);
+	//5 s of media
+	dasher_update_end_pts(&ds, dasher_translate_cts(&ds, 15080) + ds.presentation_time_offset, ds.timescale);
+	ds.end_pts = ds.current_end_pts;
+	ds.est_next_dts = 5000;
+	assert_equal(dasher_get_period_end(&ds), (u64)5040, LLU);
+	dasher_context_update_period_end(&ctx);
+
+	reloaded.timescale = reloaded.mpd_timescale = 1000;
+	reloaded.first_cts = state.first_cts;
+	reloaded.first_dts = state.first_dts;
+	reloaded.pts_minus_cts = -40;
+	reloaded.period_pto = 10000;
+	dasher_reload_times(&reloaded, &state);
+	assert_equal(reloaded.presentation_time_offset, ds.presentation_time_offset, LLU);
+	assert_equal(dasher_get_period_end(&reloaded), (u64)5040, LLU);
+
+	//a longer stream muxed with this one
+	dasher_update_end_pts(&ds, (u64) 16*48000, 48000);
+	ds.end_pts = ds.current_end_pts;
+	dasher_context_update_period_end(&ctx);
+	dasher_reload_times(&reloaded, &state);
+	assert_equal(dasher_get_period_end(&reloaded), (u64)6000, LLU);
+
+	//state written by a version that did not save these times: close to the end of the media, not 0
+	state.time_origin = 0;
+	state.end_pts.num = 0;
+	state.end_pts.den = 0;
+	dasher_reload_times(&reloaded, &state);
+	assert_equal(reloaded.presentation_time_offset, ds.presentation_time_offset, LLU);
+	assert_equal(dasher_get_period_end(&reloaded), (u64)5000, LLU);
+	gf_list_del(period.streams);
+}
+
+//the representation inherits the presentationTimeOffset of its set when it has none
+unittest(dasher_period_start_inherited_from_set)
+{
+	GF_DashStream ds = {0};
+	GF_MPD_AdaptationSet set = {0};
+	GF_MPD_Representation rep = {0};
+	GF_MPD_SegmentTemplate set_tpl = {0}, rep_tpl = {0};
+	GF_MPD_SegmentList set_list = {0}, rep_list = {0};
+	ds.set = &set;
+	ds.rep = &rep;
+	assert_equal(dasher_get_pto(&ds), (u64)0, LLU);
+
+	set.segment_template = &set_tpl;
+	set_tpl.presentation_time_offset = 1000;
+	assert_equal(dasher_get_pto(&ds), (u64)1000, LLU);
+	rep.segment_template = &rep_tpl;
+	assert_equal(dasher_get_pto(&ds), (u64)1000, LLU);
+	rep_tpl.presentation_time_offset = 2000;
+	assert_equal(dasher_get_pto(&ds), (u64)2000, LLU);
+
+	set.segment_template = rep.segment_template = NULL;
+	set.segment_list = &set_list;
+	rep.segment_list = &rep_list;
+	set_list.presentation_time_offset = 3000;
+	assert_equal(dasher_get_pto(&ds), (u64)3000, LLU);
+	rep_list.presentation_time_offset = 4000;
+	assert_equal(dasher_get_pto(&ds), (u64)4000, LLU);
+}
+
+//the time of a segment is in the MPD timescale and counts from the start of its stream, its duration is in the timescale of the stream
+unittest(dasher_purge_uses_period_time)
+{
+	GF_DasherCtx ctx = {0};
+	GF_DasherPeriod period = {0};
+	GF_MPD mpd = {0};
+	GF_MPD_Representation rep = {0};
+	u32 i;
+	period.streams = gf_list_new();
+	ctx.mpd = &mpd;
+	ctx.current_period = &period;
+	//10 segments of 2 s, in a stream that starts 6 s after the period
+	rep.timescale = 90000;
+	rep.period_shift = 6000;
+	rep.state_seg_list = gf_list_new();
+	for (i=0; i<10; i++) {
+		GF_DASH_SegmentContext *sctx;
+		GF_SAFEALLOC(sctx, GF_DASH_SegmentContext);
+		assert_true(sctx != NULL);
+		sctx->time = 2000*i;
+		sctx->dur = 180000;
+		gf_list_add(rep.state_seg_list, sctx);
+	}
+	//the first one ends at 8 s
+	dasher_purge_rep(&ctx, &rep, NULL, 1000, 8, NULL);
+	assert_equal(gf_list_count(rep.state_seg_list), 10, "%u");
+	dasher_purge_rep(&ctx, &rep, NULL, 1000, 14.5, NULL);
+	assert_equal(gf_list_count(rep.state_seg_list), 6, "%u");
+	while (gf_list_count(rep.state_seg_list))
+		gf_free(gf_list_pop_back(rep.state_seg_list));
+	gf_list_del(rep.state_seg_list);
+	gf_list_del(period.streams);
+}
 #else
 unittest_disabled(dasher_ssr_live_edge_estimate, "DASH segmenter disabled")
 unittest_disabled(dasher_ssr_live_edge_fragment_count, "DASH segmenter disabled")
@@ -393,4 +514,7 @@ unittest_disabled(dasher_period_minimum_with_skipped_samples, "DASH segmenter di
 unittest_disabled(dasher_time_origin_counts_first_pts_once, "DASH segmenter disabled")
 unittest_disabled(dasher_period_end_from_period_start, "DASH segmenter disabled")
 unittest_disabled(dasher_period_end_of_muxed_streams, "DASH segmenter disabled")
+unittest_disabled(dasher_period_end_kept_in_state, "DASH segmenter disabled")
+unittest_disabled(dasher_period_start_inherited_from_set, "DASH segmenter disabled")
+unittest_disabled(dasher_purge_uses_period_time, "DASH segmenter disabled")
 #endif // GPAC_DISABLE_DASHER
