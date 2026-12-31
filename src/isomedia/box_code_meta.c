@@ -875,7 +875,7 @@ GF_Err ireftype_box_read(GF_Box *s, GF_BitStream *bs)
 	if (ptr->size / 2 < ptr->reference_count)
 		return GF_ISOM_INVALID_FILE;
 
-	ptr->to_item_IDs = (u32 *)gf_malloc(ptr->reference_count * sizeof(u32));
+	GF_SAFE_ALLOC_N(ptr->to_item_IDs, ptr->reference_count, u32);
 	if (!ptr->to_item_IDs) return GF_OUT_OF_MEM;
 
 	for (i=0; i < ptr->reference_count; i++) {

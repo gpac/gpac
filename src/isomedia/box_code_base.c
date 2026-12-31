@@ -45,12 +45,12 @@ GF_Err co64_box_read(GF_Box *s,GF_BitStream *bs)
 
 	ISOM_DECREASE_SIZE(ptr, 4)
 
-	if ((u64)ptr->nb_entries > ptr->size / 8 || (u64)ptr->nb_entries > (u64)SIZE_MAX/sizeof(u64)) {
+	if ((u64)ptr->nb_entries > ptr->size / 8) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of entries %d in co64\n", ptr->nb_entries));
 		return GF_ISOM_INVALID_FILE;
 	}
 
-	ptr->offsets = (u64 *) gf_malloc(ptr->nb_entries * sizeof(u64) );
+	GF_SAFE_ALLOC_N(ptr->offsets, ptr->nb_entries, u64);
 	if (ptr->offsets == NULL) return GF_OUT_OF_MEM;
 	ptr->alloc_size = ptr->nb_entries;
 	for (entries = 0; entries < ptr->nb_entries; entries++) {
@@ -478,7 +478,7 @@ GF_Err prsl_box_read(GF_Box *s,GF_BitStream *bs)
 	}
 
 	if (ptr->entity_id_count) {
-		ptr->entity_ids = (u32 *) gf_malloc(ptr->entity_id_count * sizeof(u32));
+		GF_SAFE_ALLOC_N(ptr->entity_ids, ptr->entity_id_count, u32);
 		if (!ptr->entity_ids) return GF_OUT_OF_MEM;
 	}
 	for (i = 0; i < ptr->entity_id_count; i++) {
@@ -1865,7 +1865,7 @@ GF_Err ftyp_box_read(GF_Box *s,GF_BitStream *bs)
 	ptr->altCount = ( (u32) (ptr->size)) / 4;
 	if (!ptr->altCount) return GF_OK;
 
-	ptr->altBrand = (u32*)gf_malloc(sizeof(u32)*ptr->altCount);
+	GF_SAFE_ALLOC_N(ptr->altBrand, ptr->altCount, u32);
 	if (!ptr->altBrand) return GF_OUT_OF_MEM;
 
 	for (i = 0; i<ptr->altCount; i++) {
@@ -3868,11 +3868,7 @@ GF_Err tfra_box_read(GF_Box *s, GF_BitStream *bs)
 	}
 
 	if (ptr->nb_entries) {
-		if ((u64)ptr->nb_entries > (u64)SIZE_MAX/sizeof(GF_RandomAccessEntry)) {
-			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of entries %d in traf\n", ptr->nb_entries));
-			return GF_ISOM_INVALID_FILE;
-		}
-		p = (GF_RandomAccessEntry *) gf_malloc(sizeof(GF_RandomAccessEntry) * ptr->nb_entries);
+		GF_SAFE_ALLOC_N(p, ptr->nb_entries, GF_RandomAccessEntry);
 		if (!p) return GF_OUT_OF_MEM;
 	}
 
@@ -5981,13 +5977,13 @@ GF_Err stco_box_read(GF_Box *s, GF_BitStream *bs)
 
 	ISOM_DECREASE_SIZE(ptr, 4);
 	ptr->nb_entries = gf_bs_read_u32(bs);
-	if (ptr->nb_entries > ptr->size / 4 || (u64)ptr->nb_entries > (u64)SIZE_MAX/sizeof(u32)) {
+	if (ptr->nb_entries > ptr->size / 4) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of entries %d in stco\n", ptr->nb_entries));
 		return GF_ISOM_INVALID_FILE;
 	}
 
 	if (ptr->nb_entries) {
-		ptr->offsets = (u32 *) gf_malloc(ptr->nb_entries * sizeof(u32) );
+		GF_SAFE_ALLOC_N(ptr->offsets, ptr->nb_entries, u32);
 		if (ptr->offsets == NULL) return GF_OUT_OF_MEM;
 		ptr->alloc_size = ptr->nb_entries;
 
@@ -6053,7 +6049,7 @@ GF_Err stdp_box_read(GF_Box *s, GF_BitStream *bs)
 	if (!ptr->nb_entries) ptr->nb_entries = (u32) ptr->size / 2;
 	else if (ptr->nb_entries > ptr->size / 2) return GF_ISOM_INVALID_FILE;
 
-	ptr->priorities = (u16 *) gf_malloc(ptr->nb_entries * sizeof(u16));
+	GF_SAFE_ALLOC_N(ptr->priorities, ptr->nb_entries, u16);
 	if (ptr->priorities == NULL) return GF_OUT_OF_MEM;
 	for (entry = 0; entry < ptr->nb_entries; entry++) {
 		ptr->priorities[entry] = gf_bs_read_u16(bs);
@@ -8438,15 +8434,9 @@ GF_Err trun_box_read(GF_Box *s, GF_BitStream *bs)
 			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of samples %u in trun for box size %u\n", ptr->sample_count, ptr->size));
 			return GF_ISOM_INVALID_FILE;
 		}
-		if ((u64)ptr->sample_count > (u64)SIZE_MAX/sizeof(GF_TrunEntry)) {
-			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of samples %u in trun\n", ptr->sample_count));
-			return GF_ISOM_INVALID_FILE;
-		}
-		ptr->samples = gf_malloc(sizeof(GF_TrunEntry) * ptr->sample_count);
+		GF_SAFE_ALLOC_N(ptr->samples, ptr->sample_count, GF_TrunEntry);
 		if (!ptr->samples) return GF_OUT_OF_MEM;
 		ptr->sample_alloc = ptr->nb_samples = ptr->sample_count;
-		//memset to 0 upfront
-		memset(ptr->samples, 0, ptr->sample_count * sizeof(GF_TrunEntry));
 
 		//read each entry (even though nothing may be written)
 		for (i=0; i<ptr->sample_count; i++) {
@@ -9170,9 +9160,9 @@ GF_Err pdin_box_read(GF_Box *s, GF_BitStream *bs)
 	GF_ProgressiveDownloadBox *ptr = (GF_ProgressiveDownloadBox*)s;
 
 	ptr->count = (u32) (ptr->size) / 8;
-	ptr->rates = (u32*)gf_malloc(sizeof(u32)*ptr->count);
+	GF_SAFE_ALLOC_N(ptr->rates, ptr->count, u32);
 	if (!ptr->rates) return GF_OUT_OF_MEM;
-	ptr->times = (u32*)gf_malloc(sizeof(u32)*ptr->count);
+	GF_SAFE_ALLOC_N(ptr->times, ptr->count, u32);
 	if (!ptr->times) return GF_OUT_OF_MEM;
 	for (i=0; i<ptr->count; i++) {
 		ptr->rates[i] = gf_bs_read_u32(bs);
@@ -9952,12 +9942,12 @@ GF_Err sidx_box_read(GF_Box *s,GF_BitStream *bs)
 	gf_bs_read_u16(bs); /* reserved */
 	ptr->nb_refs = gf_bs_read_u16(bs);
 
-	if ((u64)ptr->nb_refs > ptr->size / 12 || (u64)ptr->nb_refs > (u64)SIZE_MAX / sizeof(GF_SIDXReference)) {
+	if ((u64)ptr->nb_refs > ptr->size / 12) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of references %u in sidx\n", ptr->nb_refs));
 		return GF_ISOM_INVALID_FILE;
 	}
 
-	ptr->refs = gf_malloc(sizeof(GF_SIDXReference)*ptr->nb_refs);
+	GF_SAFE_ALLOC_N(ptr->refs, ptr->nb_refs, GF_SIDXReference);
 	if (!ptr->refs) return GF_OUT_OF_MEM;
 	for (i=0; i<ptr->nb_refs; i++) {
 		ptr->refs[i].reference_type = gf_bs_read_int(bs, 1);
@@ -10063,9 +10053,9 @@ GF_Err ssix_box_read(GF_Box *s, GF_BitStream *bs)
 		ISOM_DECREASE_SIZE(ptr, 4)
 		subseg->range_count = gf_bs_read_u32(bs);
 		//each range is 4 bytes, abort if not enough bytes
-		if (ptr->size / 4 < subseg->range_count || (u64)subseg->range_count > (u64)SIZE_MAX/sizeof(GF_SubsegmentRangeInfo))
+		if (ptr->size / 4 < subseg->range_count)
 			return GF_ISOM_INVALID_FILE;
-		subseg->ranges = (GF_SubsegmentRangeInfo*) gf_malloc(sizeof(GF_SubsegmentRangeInfo) * subseg->range_count);
+		GF_SAFE_ALLOC_N(subseg->ranges, subseg->range_count, GF_SubsegmentRangeInfo);
 		if (!subseg->ranges) return GF_OUT_OF_MEM;
 		for (j = 0; j < subseg->range_count; j++) {
 			ISOM_DECREASE_SIZE(ptr, 4)
@@ -10245,12 +10235,12 @@ GF_Err pcrb_box_read(GF_Box *s,GF_BitStream *bs)
 	ISOM_DECREASE_SIZE(ptr, 4);
 	ptr->subsegment_count = gf_bs_read_u32(bs);
 
-	if ((u64)ptr->subsegment_count > ptr->size / 8 || (u64)ptr->subsegment_count > (u64)SIZE_MAX/sizeof(u64)) {
+	if ((u64)ptr->subsegment_count > ptr->size / 8) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid number of subsegment %d in pcrb\n", ptr->subsegment_count));
 		return GF_ISOM_INVALID_FILE;
 	}
 
-	ptr->pcr_values = gf_malloc(sizeof(u64)*ptr->subsegment_count);
+	GF_SAFE_ALLOC_N(ptr->pcr_values, ptr->subsegment_count, u64);
 	if (!ptr->pcr_values) return GF_OUT_OF_MEM;
 	for (i=0; i<ptr->subsegment_count; i++) {
 		u64 data1 = gf_bs_read_u32(bs);
@@ -10641,10 +10631,10 @@ GF_Err sbgp_box_read(GF_Box *s, GF_BitStream *bs)
 	}
 	ptr->entry_count = gf_bs_read_u32(bs);
 
-	if (ptr->size < sizeof(GF_SampleGroupEntry)*ptr->entry_count || (u64)ptr->entry_count > (u64)SIZE_MAX/sizeof(GF_SampleGroupEntry))
+	if ((u64)ptr->size < (u64)ptr->entry_count * sizeof(GF_SampleGroupEntry))
 		return GF_ISOM_INVALID_FILE;
 
-	ptr->sample_entries = gf_malloc(sizeof(GF_SampleGroupEntry)*ptr->entry_count);
+	GF_SAFE_ALLOC_N(ptr->sample_entries, ptr->entry_count, GF_SampleGroupEntry);
 	if (!ptr->sample_entries) return GF_OUT_OF_MEM;
 
 	for (i=0; i<ptr->entry_count; i++) {
@@ -10927,7 +10917,7 @@ void *sgpd_parse_entry(GF_SampleGroupDescriptionBox *p, GF_BitStream *bs, s32 by
 		ptr->subpic_id_info_flag = gf_bs_read_int(bs, 1);
 		ptr->num_subpic_ref_idx = gf_bs_read_int(bs, 15);
 		*total_bytes = 2;
-		ptr->subp_track_ref_idx = gf_malloc(sizeof(u16) * ptr->num_subpic_ref_idx);
+		GF_SAFE_ALLOC_N(ptr->subp_track_ref_idx, ptr->num_subpic_ref_idx, u16);
 		if (!ptr->subp_track_ref_idx) {
 			gf_free(ptr);
 			return NULL;
@@ -11536,9 +11526,9 @@ GF_Err saio_box_read(GF_Box *s, GF_BitStream *bs)
 
 	if (ptr->entry_count) {
 		u32 i;
-		if (ptr->size / (ptr->version == 0 ? 4 : 8) < ptr->entry_count || (u64)ptr->entry_count > (u64)SIZE_MAX/sizeof(u64))
+		if (ptr->size / (ptr->version == 0 ? 4 : 8) < ptr->entry_count)
 			return GF_ISOM_INVALID_FILE;
-		ptr->offsets = gf_malloc(sizeof(u64)*ptr->entry_count);
+		GF_SAFE_ALLOC_N(ptr->offsets, ptr->entry_count, u64);
 		if (!ptr->offsets)
 			return GF_OUT_OF_MEM;
 		ptr->entry_alloc = ptr->entry_count;
@@ -12647,11 +12637,7 @@ GF_Err trik_box_read(GF_Box *s,GF_BitStream *bs)
 	u32 i;
 	GF_TrickPlayBox *ptr = (GF_TrickPlayBox *) s;
 	ptr->entry_count = (u32) ptr->size;
-	if ((u64)ptr->entry_count > (u64)SIZE_MAX/sizeof(GF_TrickPlayBoxEntry)) {
-		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] Invalid size "LLU" in trik\n", ptr->size));
-		return GF_ISOM_INVALID_FILE;
-	}
-	ptr->entries = (GF_TrickPlayBoxEntry *) gf_malloc(ptr->entry_count * sizeof(GF_TrickPlayBoxEntry) );
+	GF_SAFE_ALLOC_N(ptr->entries, ptr->entry_count, GF_TrickPlayBoxEntry);
 	if (!ptr->entries) return GF_OUT_OF_MEM;
 
 	for (i=0; i< ptr->entry_count; i++) {
@@ -13701,9 +13687,8 @@ GF_Err mvcg_box_read(GF_Box *s,GF_BitStream *bs)
 	ptr->multiview_group_id = gf_bs_read_u32(bs);
 	ptr->num_entries = gf_bs_read_u16(bs);
 	gf_bs_read_u8(bs);
-	ptr->entries = gf_malloc(ptr->num_entries * sizeof(MVCIEntry));
+	GF_SAFE_ALLOC_N(ptr->entries, ptr->num_entries, MVCIEntry);
 	if (!ptr->entries) return GF_OUT_OF_MEM;
-	memset(ptr->entries, 0, ptr->num_entries * sizeof(MVCIEntry));
 	for (i=0; i<ptr->num_entries; i++) {
 		ISOM_DECREASE_SIZE(s, 1)
 		ptr->entries[i].entry_type = gf_bs_read_u8(bs);
@@ -13832,8 +13817,8 @@ GF_Err vwid_box_read(GF_Box *s,GF_BitStream *bs)
 	if (ptr->num_views > ptr->size / 6)
 		return GF_ISOM_INVALID_FILE;
 
-	ptr->views = gf_malloc(sizeof(ViewIDEntry)*ptr->num_views);
-	memset(ptr->views, 0, sizeof(ViewIDEntry)*ptr->num_views);
+	GF_SAFE_ALLOC_N(ptr->views, ptr->num_views, ViewIDEntry);
+	if (!ptr->views) return GF_OUT_OF_MEM;
 	for (i=0; i<ptr->num_views; i++) {
 		u32 j;
 		ISOM_DECREASE_SIZE(s, 6)
@@ -13852,7 +13837,8 @@ GF_Err vwid_box_read(GF_Box *s,GF_BitStream *bs)
 		if (ptr->views[i].num_ref_views > ptr->size / 2)
 			return GF_ISOM_INVALID_FILE;
 
-		ptr->views[i].view_refs = gf_malloc(sizeof(ViewIDRefViewEntry)*ptr->views[i].num_ref_views);
+		GF_SAFE_ALLOC_N(ptr->views[i].view_refs, ptr->views[i].num_ref_views, ViewIDRefViewEntry);
+		if (!ptr->views[i].view_refs) return GF_OUT_OF_MEM;
 		for (j=0; j<ptr->views[i].num_ref_views; j++) {
 			ISOM_DECREASE_SIZE(s, 2)
 			gf_bs_read_int(bs, 4);
@@ -14569,14 +14555,13 @@ GF_Err csgp_box_read(GF_Box *s, GF_BitStream *bs)
 	ptr->pattern_count = gf_bs_read_u32(bs);
 
 
-	if ( (ptr->size / ( (pattern_size + scount_size) / 8 ) < ptr->pattern_count) || (u64)ptr->pattern_count > (u64)SIZE_MAX/sizeof(GF_CompactSampleGroupPattern) ) {
+	if ( ptr->size / ( (pattern_size + scount_size) / 8 ) < ptr->pattern_count ) {
 		GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] compact sample group pattern_count value (%lu) invalid\n", ptr->pattern_count));
 		return GF_ISOM_INVALID_FILE;
 	}
 
-	ptr->patterns = gf_malloc(sizeof(GF_CompactSampleGroupPattern) * ptr->pattern_count);
+	GF_SAFE_ALLOC_N(ptr->patterns, ptr->pattern_count, GF_CompactSampleGroupPattern);
 	if (!ptr->patterns) return GF_OUT_OF_MEM;
-	memset(ptr->patterns, 0, sizeof(GF_CompactSampleGroupPattern) * ptr->pattern_count);
 
 	u64 patterns_sizes=0;
 	bits = 0;
@@ -14596,12 +14581,7 @@ GF_Err csgp_box_read(GF_Box *s, GF_BitStream *bs)
 			return GF_ISOM_INVALID_FILE;
 		}
 
-		if ( (u64)ptr->patterns[i].length > (u64)SIZE_MAX/sizeof(u32) ) {
-			GF_LOG(GF_LOG_ERROR, GF_LOG_CONTAINER, ("[iso file] compact sample group pattern #%d value (%lu) invalid\n", i, ptr->patterns[i].length));
-			ptr->patterns[i].sample_group_description_indices = NULL;
-			return GF_ISOM_INVALID_FILE;
-		}
-		ptr->patterns[i].sample_group_description_indices = gf_malloc(sizeof(u32) * ptr->patterns[i].length);
+		GF_SAFE_ALLOC_N(ptr->patterns[i].sample_group_description_indices, ptr->patterns[i].length, u32);
 		if (!ptr->patterns[i].sample_group_description_indices) return GF_OUT_OF_MEM;
 	}
 	bits = 0;
@@ -15301,7 +15281,7 @@ GF_Err cdrf_box_read(GF_SampleReferences *s, GF_BitStream *bs)
 			}
 			gf_list_add(def_refs, ent);
 			gf_list_add(samples, ent);
-			ent->sample_refs = gf_malloc(sizeof(s32)*nb_refs);
+			GF_SAFE_ALLOC_N(ent->sample_refs, nb_refs, s32);
 			if (!ent->sample_refs) {
 				e = GF_OUT_OF_MEM;
 				goto exit;
@@ -15362,7 +15342,7 @@ GF_Err cdrf_box_read(GF_SampleReferences *s, GF_BitStream *bs)
 		GF_SampleRefEntry *final_ent;
 		GF_SAFEALLOC(final_ent, GF_SampleRefEntry);
 		if (final_ent) {
-			final_ent->sample_refs = gf_malloc(sizeof(u32)*ent->nb_refs);
+			GF_SAFE_ALLOC_N(final_ent->sample_refs, ent->nb_refs, u32);
 			gf_list_add(s->entries, final_ent);
 		}
 		if (!final_ent || !final_ent->sample_refs) {
@@ -15440,7 +15420,8 @@ GF_Err sref_box_read(GF_Box *s, GF_BitStream *bs)
 		if (ent->nb_refs > s->size * 8 / bits) return GF_ISOM_INVALID_FILE;
 		if (ent->nb_refs) {
 			u32 j;
-			ent->sample_refs = gf_malloc(sizeof(u32) * ent->nb_refs);
+			GF_SAFE_ALLOC_N(ent->sample_refs, ent->nb_refs, u32);
+			if (!ent->sample_refs) return GF_OUT_OF_MEM;
 			for (j=0; j<ent->nb_refs; j++) {
 				ent->sample_refs[j] = gf_bs_read_int(bs, bits);
 				ISOM_DECREASE_SIZE(s, bits/8)

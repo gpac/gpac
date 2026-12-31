@@ -250,14 +250,36 @@ Macro allocating memory and zero-ing it
 \brief Memory allocation for an array of n structs
 \hideinitializer
 
-Macro allocating memory for n structures and zero-ing it
+Macro allocating memory for n structures and zero-ing it.
+The allocation is refused if n * sizeof(struct) would overflow size_t,
+in which case the pointer is set to NULL.
 */
 #define GF_SAFE_ALLOC_N(__ptr, __n, __struct) {\
-		(__ptr) = (__struct *) gf_malloc( __n * sizeof(__struct));\
+	if ((__n) > SIZE_MAX / sizeof(__struct)) {\
+		(__ptr) = NULL;\
+	} else {\
+		(__ptr) = (__struct *) gf_malloc((__n) * sizeof(__struct));\
 		if (__ptr) {\
-			memset((void *) (__ptr), 0, __n * sizeof(__struct));\
+			memset((void *) (__ptr), 0, (__n) * sizeof(__struct));\
 		}\
-	}
+	}\
+}
+
+/*!
+\brief Memory reallocation for an array of n structs
+\hideinitializer
+
+Macro reallocating memory for n structures.
+The reallocation is refused if n * sizeof(struct) would overflow size_t:
+the pointer is then set to NULL and the previous block is left allocated.
+*/
+#define GF_SAFE_REALLOC_N(__ptr, __n, __struct) {\
+	if ((__n) > SIZE_MAX / sizeof(__struct)) {\
+		(__ptr) = NULL;\
+	} else {\
+		(__ptr) = (__struct *) gf_realloc((__ptr), (__n) * sizeof(__struct));\
+	}\
+}
 
 
 /*!

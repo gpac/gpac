@@ -1034,7 +1034,7 @@ GF_Err chan_box_read(GF_Box *s, GF_BitStream *bs)
 	if (ptr->size / 20 < ptr->num_audio_description)
 		return GF_ISOM_INVALID_FILE;
 
-	ptr->audio_descs = gf_malloc(sizeof(GF_AudioChannelDescription) * ptr->num_audio_description);
+	GF_SAFE_ALLOC_N(ptr->audio_descs, ptr->num_audio_description, GF_AudioChannelDescription);
 	if (!ptr->audio_descs) return GF_OUT_OF_MEM;
 
 	for (i=0; i<ptr->num_audio_description; i++) {

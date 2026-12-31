@@ -175,15 +175,14 @@ GF_Err ftab_box_read(GF_Box *s, GF_BitStream *bs)
 	ptr->entry_count = gf_bs_read_u16(bs);
 	ISOM_DECREASE_SIZE(ptr, 2);
 
-	if (ptr->size<ptr->entry_count*3) {
+	if ((u64)ptr->size < (u64)ptr->entry_count*3) {
 		GF_LOG(GF_LOG_WARNING, GF_LOG_CONTAINER, ("[iso file] Corrupted ftap box, skipping\n"));
 		ptr->entry_count = 0;
 		return GF_OK;
 	}
-	ptr->fonts = (GF_FontRecord *) gf_malloc(sizeof(GF_FontRecord)*ptr->entry_count);
+	GF_SAFE_ALLOC_N(ptr->fonts, ptr->entry_count, GF_FontRecord);
 	if (!ptr->fonts) return GF_OUT_OF_MEM;
 
-	memset(ptr->fonts, 0, sizeof(GF_FontRecord)*ptr->entry_count);
 	for (i=0; i<ptr->entry_count; i++) {
 		u32 len;
 		ISOM_DECREASE_SIZE(ptr, 3);
@@ -558,7 +557,7 @@ GF_Err styl_box_read(GF_Box *s, GF_BitStream *bs)
 		return GF_ISOM_INVALID_FILE;
 
 	if (ptr->entry_count) {
-		ptr->styles = (GF_StyleRecord*)gf_malloc(sizeof(GF_StyleRecord)*ptr->entry_count);
+		GF_SAFE_ALLOC_N(ptr->styles, ptr->entry_count, GF_StyleRecord);
 		if (!ptr->styles) return GF_OUT_OF_MEM;
 		for (i=0; i<ptr->entry_count; i++) {
 			ISOM_DECREASE_SIZE(ptr, GPP_STYLE_SIZE);
@@ -695,7 +694,7 @@ GF_Err krok_box_read(GF_Box *s, GF_BitStream *bs)
 
 	if (ptr->nb_entries) {
 		u32 i;
-		ptr->records = (KaraokeRecord*)gf_malloc(sizeof(KaraokeRecord)*ptr->nb_entries);
+		GF_SAFE_ALLOC_N(ptr->records, ptr->nb_entries, KaraokeRecord);
 		if (!ptr->records) return GF_OUT_OF_MEM;
 		for (i=0; i<ptr->nb_entries; i++) {
 			ISOM_DECREASE_SIZE(ptr, 8)
@@ -988,7 +987,7 @@ GF_Err tsel_box_read(GF_Box *s,GF_BitStream *bs)
 
 	if (ptr->size % 4) return GF_ISOM_INVALID_FILE;
 	ptr->attributeListCount = (u32)ptr->size/4;
-	ptr->attributeList = gf_malloc(ptr->attributeListCount*sizeof(u32));
+	GF_SAFE_ALLOC_N(ptr->attributeList, ptr->attributeListCount, u32);
 	if (ptr->attributeList == NULL) return GF_OUT_OF_MEM;
 
 	for (i=0; i< ptr->attributeListCount; i++) {
