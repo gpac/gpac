@@ -779,7 +779,7 @@ GF_Err pssh_box_read(GF_Box *s, GF_BitStream *bs)
 			u32 i;
 			if (ptr->size / sizeof(bin128) < ptr->KID_count)
 				return GF_ISOM_INVALID_FILE;
-			ptr->KIDs = gf_malloc(ptr->KID_count*sizeof(bin128));
+			GF_SAFE_ALLOC_N(ptr->KIDs, ptr->KID_count, bin128);
 			if (!ptr->KIDs)
 				return GF_OUT_OF_MEM;
 			for (i=0; i<ptr->KID_count; i++) {
