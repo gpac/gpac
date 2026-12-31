@@ -5756,26 +5756,14 @@ static void dasher_purge_segments(GF_DasherCtx *ctx, u64 *period_dur)
 static GFINLINE
 u64 dasher_get_period_time(GF_DashStream *ds, u64 pts, u64 timescale)
 {
-	u64 a, b, pts_mul, pto_mul, scale;
-	s64 secs, frac;
-	//neither timescale may be able to express the other time: subtract the fractions of a second in their least common multiple
-	a = timescale;
-	b = ds->mpd_timescale;
-	while (b) {
-		u64 rem = a % b;
-		a = b;
-		b = rem;
-	}
-	pts_mul = ds->mpd_timescale / a;
-	pto_mul = timescale / a;
-	scale = timescale * pts_mul;
-	secs = (s64) (pts / timescale) - (s64) (ds->period_pto / ds->mpd_timescale);
-	frac = (s64) (pts % timescale * pts_mul) - (s64) (ds->period_pto % ds->mpd_timescale * pto_mul);
-	if (frac < 0) {
-		secs--;
-		frac += scale;
-	}
-	return (secs >= 0) ? ((u64) secs * 1000 + (u64) frac * 1000 / scale) : 0;
+	//neither timescale may be able to express the other time: convert each to ms, then compare what is left below 1 ms
+	u64 pts_left = pts % timescale * 1000;
+	u64 pto_left = ds->period_pto % ds->mpd_timescale * 1000;
+	s64 ms = (s64) (pts / timescale * 1000 + pts_left / timescale);
+	ms -= (s64) (ds->period_pto / ds->mpd_timescale * 1000 + pto_left / ds->mpd_timescale);
+	if (gf_timestamp_less(pts_left % timescale, timescale, pto_left % ds->mpd_timescale, ds->mpd_timescale))
+		ms--;
+	return (ms > 0) ? (u64) ms : 0;
 }
 
 //end of the last segment in the period, in ms

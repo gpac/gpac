@@ -373,6 +373,14 @@ unittest(dasher_period_end_of_muxed_streams)
 	ds.mpd_timescale = 90000;
 	ds.period_pto = 0;
 	assert_equal(dasher_get_period_end(&ds), (u64)3600500, LLU);
+	//the highest timescales, without a common divisor: 1.5 s, from 0.25 s
+	ds.end_pts.num = (u64) 0xFFFFFFFF + 0x7FFFFFFF;
+	ds.end_pts.den = 0xFFFFFFFF;
+	ds.mpd_timescale = 0xFFFFFFFE;
+	ds.period_pto = 0;
+	assert_equal(dasher_get_period_end(&ds), (u64)1499, LLU);
+	ds.period_pto = 0x3FFFFFFF;
+	assert_equal(dasher_get_period_end(&ds), (u64)1250, LLU);
 	//a period cannot end before it starts
 	ds.end_pts.num = 250;
 	ds.end_pts.den = 20;
