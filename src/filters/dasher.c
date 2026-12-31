@@ -577,6 +577,7 @@ typedef struct _dash_stream
 
 	u64 last_min_segment_start_time;
 	Bool stl;
+	//time missing at the start of the period, in MPD timescale
 	u32 init_skip_dur;
 
 	Bool set_period_switch;
@@ -11142,20 +11143,16 @@ static GF_Err dasher_process(GF_Filter *filter)
 					ds->presentation_time_offset = ((s64) cts + ds->pts_minus_cts > 0) ? (cts + ds->pts_minus_cts) : 0;
 
 					if ((s64) check_ts + ds->pts_minus_cts > 0) {
-						s32 missed_time = 0;
-
-						u64 pto = check_ts + ds->pts_minus_cts;
+						//first presentation time, period start and what is missing between them, in MPD timescale
+						u64 missed_time = 0;
+						u64 first_pts = gf_timestamp_rescale(ds->presentation_time_offset, ds->timescale, ds->mpd_timescale);
 						//pto_adj is the min PTS detected in period
-						u64 pto_adj = pto;
-						if (ds->timescale != ds->mpd_timescale) {
-							pto_adj = gf_timestamp_rescale(pto_adj, ds->timescale, ds->mpd_timescale);
-						}
+						u64 pto_adj = gf_timestamp_rescale(check_ts + ds->pts_minus_cts, ds->timescale, ds->mpd_timescale);
 						//use min cts in period if set
 						if (ctx->min_cts_period.den) {
 							u64 diff = gf_timestamp_rescale(ctx->min_cts_period.num, ctx->min_cts_period.den, ds->mpd_timescale);
 							//how much did we miss (in case of frames dropped)
-							missed_time = cts + ds->pts_minus_cts - diff;
-							if (missed_time<0) missed_time = 0;
+							if (first_pts > diff) missed_time = first_pts - diff;
 							pto_adj = diff;
 						}
 						//check against period continuity
@@ -11170,10 +11167,10 @@ static GF_Err dasher_process(GF_Filter *filter)
 							//if too high, we cannot risk considering this is the same timeline
 							if (ctx->td_limit && (pts_diff>0) && (pts_diff < ctx->td_limit * ds->mpd_timescale)) {
 								pto_adj = pts_at_switch;
-								pts_diff = ds->presentation_time_offset - pto_adj;
-								ds->init_skip_dur = (s32) gf_timestamp_rescale_signed( pts_diff, ds->mpd_timescale, ctx->period_switch_cts.den);
+								//a stream seen too late to be in the period minimum may start before the switch
+								ds->init_skip_dur = (first_pts > pts_at_switch) ? (u32) (first_pts - pts_at_switch) : 0;
 							} else if (ctx->td_limit && missed_time) {
-								ds->init_skip_dur = (s32) gf_timestamp_rescale_signed( missed_time , ds->mpd_timescale, ctx->period_switch_cts.den);
+								ds->init_skip_dur = (u32) missed_time;
 							}
 						}
 						dasher_set_pto(ds, pto_adj);
