@@ -11138,7 +11138,8 @@ static GF_Err dasher_process(GF_Filter *filter)
 					//in case we dropped frames
 					if (ds->presentation_time_offset)
 						check_ts = ds->presentation_time_offset - 1;
-					ds->presentation_time_offset = 0;
+					//segment times start at the first packet we keep, the period at the first packet received
+					ds->presentation_time_offset = ((s64) cts + ds->pts_minus_cts > 0) ? (cts + ds->pts_minus_cts) : 0;
 
 					if ((s64) check_ts + ds->pts_minus_cts > 0) {
 						s32 missed_time = 0;
@@ -11169,15 +11170,13 @@ static GF_Err dasher_process(GF_Filter *filter)
 							//if too high, we cannot risk considering this is the same timeline
 							if (ctx->td_limit && (pts_diff>0) && (pts_diff < ctx->td_limit * ds->mpd_timescale)) {
 								pto_adj = pts_at_switch;
-								pto += missed_time;
-								pts_diff = pto - pto_adj;
+								pts_diff = ds->presentation_time_offset - pto_adj;
 								ds->init_skip_dur = (s32) gf_timestamp_rescale_signed( pts_diff, ds->mpd_timescale, ctx->period_switch_cts.den);
 							} else if (ctx->td_limit && missed_time) {
 								ds->init_skip_dur = (s32) gf_timestamp_rescale_signed( missed_time , ds->mpd_timescale, ctx->period_switch_cts.den);
 							}
 						}
 						dasher_set_pto(ds, pto_adj);
-						ds->presentation_time_offset = pto;
 					}
 					//period continuity, skip priming in new periods
 					if (ds->period_continuity_id)

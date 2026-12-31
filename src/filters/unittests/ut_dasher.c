@@ -279,7 +279,8 @@ unittest(dasher_time_origin_counts_first_pts_once)
 		{    0, 0,   -312, 0},      /* audio priming */
 		{96000, 90000, -6000, 90000},
 		{96000, 90000,     0, 96000},
-		{96000, 96000,  -312, 95688} /* joined after its start, first sample presented before its DTS */
+		{96000, 96000,  -312, 95688}, /* joined after its start, first sample presented before its DTS */
+		{ 6000, 3000,  -1000,  3000}  /* skip shorter than the composition offset, not starting at 0 */
 	};
 	u32 i;
 	for (i=0; i<GF_ARRAY_LENGTH(cases); i++) {
