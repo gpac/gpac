@@ -122,9 +122,48 @@ GF_Err gf_id3_list_to_bitstream(GF_List *tag_list, GF_BitStream *bs) {
     return err;
 }
 
+/* Read a length-prefixed field. URI fields are stored as C strings: callers
+ * use gf_strdup/strcmp on them, and a crafted length may omit the trailing 0
+ * that gf_id3_tag_new() writes. */
+static GF_Err id3_read_field(GF_BitStream *bs, u32 len, void **out, Bool as_string)
+{
+    u32 alloc_size;
+    u8 *buf;
+
+    *out = NULL;
+    if (len > gf_bs_available(bs))
+        return GF_NON_COMPLIANT_BITSTREAM;
+
+    if (as_string) {
+        if (len == 0xFFFFFFFF)
+            return GF_NON_COMPLIANT_BITSTREAM;
+        alloc_size = len + 1;
+    } else {
+        if (!len)
+            return GF_OK;
+        alloc_size = len;
+    }
+
+    buf = gf_malloc(alloc_size);
+    if (!buf)
+        return GF_OUT_OF_MEM;
+
+    if (len && (gf_bs_read_data(bs, buf, len) != len)) {
+        gf_free(buf);
+        return GF_IO_ERR;
+    }
+    if (as_string)
+        buf[len] = 0;
+
+    *out = buf;
+    return GF_OK;
+}
+
 GF_EXPORT
 GF_Err gf_id3_from_bitstream(GF_ID3_TAG *tag, GF_BitStream *bs)
 {
+    GF_Err e;
+
     if (!tag || !bs) {
         return GF_BAD_PARAM;
     }
@@ -133,25 +172,16 @@ GF_Err gf_id3_from_bitstream(GF_ID3_TAG *tag, GF_BitStream *bs)
     tag->pts = gf_bs_read_u64(bs);
 
     tag->scheme_uri_length = gf_bs_read_u32(bs);
-    tag->scheme_uri = gf_malloc(tag->scheme_uri_length);
-    u32 bytes_read = gf_bs_read_data(bs, tag->scheme_uri, tag->scheme_uri_length);
-    if (bytes_read != tag->scheme_uri_length) {
-        return GF_IO_ERR;
-    }
+    e = id3_read_field(bs, tag->scheme_uri_length, (void **) &tag->scheme_uri, GF_TRUE);
+    if (e) return e;
 
     tag->value_uri_length = gf_bs_read_u32(bs);
-    tag->value_uri = gf_malloc(tag->value_uri_length);
-    bytes_read = gf_bs_read_data(bs, tag->value_uri, tag->value_uri_length);
-    if (bytes_read != tag->value_uri_length) {
-        return GF_IO_ERR;
-    }
+    e = id3_read_field(bs, tag->value_uri_length, (void **) &tag->value_uri, GF_TRUE);
+    if (e) return e;
 
     tag->data_length = gf_bs_read_u32(bs);
-    tag->data = gf_malloc(tag->data_length);
-    bytes_read = gf_bs_read_data(bs, tag->data, tag->data_length);
-    if (bytes_read != tag->data_length) {
-        return GF_IO_ERR;
-    }
+    e = id3_read_field(bs, tag->data_length, (void **) &tag->data, GF_FALSE);
+    if (e) return e;
 
     return GF_OK;
 }
