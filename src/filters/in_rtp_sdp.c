@@ -351,6 +351,7 @@ void rtpin_load_sdp(GF_RTPIn *rtp, char *sdp_text, u32 sdp_len, GF_RTPInStream *
 		/*look for IOD*/
 		i=0;
 		while ((att = (GF_X_Attribute*)gf_list_enum(sdp->Attributes, &i))) {
+			if (!att->Name || !att->Value) continue;
 #if 0
 			if (!iod_str && !strcmp(att->Name, "mpeg4-iod") ) iod_str = att->Value;
 #endif
