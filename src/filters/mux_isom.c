@@ -7201,19 +7201,32 @@ static GF_Err mp4_process_id3(GF_MovieFragmentBox *moof, const GF_PropertyValue 
 		emsg->presentation_time_delta = id3_tag.pts;
 		emsg->event_duration = 0xFFFFFFFF;
 		emsg->event_id = id_sequence;
-		emsg->scheme_id_uri = gf_strdup(id3_tag.scheme_uri);
-		emsg->value = gf_strdup(id3_tag.value_uri);
+		emsg->scheme_id_uri = id3_tag.scheme_uri ? gf_strdup(id3_tag.scheme_uri) : gf_strdup("");
+		emsg->value = id3_tag.value_uri ? gf_strdup(id3_tag.value_uri) : gf_strdup("");
 		emsg->message_data_size = id3_tag.data_length;
-		emsg->message_data = (u8 *)gf_malloc(id3_tag.data_length);
-		memcpy(emsg->message_data, id3_tag.data, id3_tag.data_length);
+		if (id3_tag.data_length && id3_tag.data) {
+			emsg->message_data = (u8 *)gf_malloc(id3_tag.data_length);
+			if (!emsg->message_data) {
+				gf_isom_box_del((GF_Box*)emsg);
+				gf_id3_tag_free(&id3_tag);
+				gf_bs_del(bs);
+				return GF_OUT_OF_MEM;
+			}
+			memcpy(emsg->message_data, id3_tag.data, id3_tag.data_length);
+		} else {
+			emsg->message_data = NULL;
+		}
 
 		// insert only if its presentation time is not already present
 		u32 i, insert_emsg = GF_TRUE;
 		for (i=0; i<gf_list_count(moof->emsgs); ++i) {
 			GF_EventMessageBox *existing_emsg = gf_list_get(moof->emsgs, i);
 			if (existing_emsg->presentation_time_delta == emsg->presentation_time_delta) {
-				if (!strcmp(existing_emsg->scheme_id_uri, id3_tag.scheme_uri) && !strcmp(existing_emsg->value, id3_tag.value_uri)) {
-					if (existing_emsg->message_data_size == emsg->message_data_size && !memcmp(existing_emsg->message_data, emsg->message_data, emsg->message_data_size))
+				if (emsg->scheme_id_uri && emsg->value && existing_emsg->scheme_id_uri && existing_emsg->value
+					&& !strcmp(existing_emsg->scheme_id_uri, emsg->scheme_id_uri) && !strcmp(existing_emsg->value, emsg->value)) {
+					if (existing_emsg->message_data_size == emsg->message_data_size
+						&& (!emsg->message_data_size || (existing_emsg->message_data && emsg->message_data
+							&& !memcmp(existing_emsg->message_data, emsg->message_data, emsg->message_data_size))))
 						insert_emsg = GF_FALSE;
 					break;
 				}
