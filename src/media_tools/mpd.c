@@ -3109,7 +3109,7 @@ static void gf_mpd_print_url(FILE *out, GF_MPD_URL *url, char *name, s32 indent)
 	gf_mpd_nl(out, indent);
 	gf_fprintf(out, "<%s", name);
 	if (url->byte_range) gf_fprintf(out, " range=\""LLD"-"LLD"\"", url->byte_range->start_range, url->byte_range->end_range);
-	if (url->sourceURL) gf_fprintf(out, " sourceURL=\"%s\"", url->sourceURL);
+	if (url->sourceURL) gf_xml_dump_string(out, " sourceURL=\"", url->sourceURL, "\"");
 	gf_fprintf(out, "/>");
 	gf_mpd_lf(out, indent);
 }
@@ -3283,12 +3283,12 @@ static void gf_mpd_print_segment_list(FILE *out, GF_MPD_SegmentList *s, s32 inde
 				gf_fprintf(out, "<SegmentURL");
 				if (url->media) gf_xml_dump_string(out, " media=\"", url->media, "\"");
 				if (url->duration)gf_fprintf(out, " duration=\""LLU"\"", url->duration);
-				if (url->index) gf_fprintf(out, " index=\"%s\"", url->index);
+				if (url->index) gf_xml_dump_string(out, " index=\"", url->index, "\"");
 				if (url->media_range && url->media_range->end_range!=0) gf_fprintf(out, " mediaRange=\""LLD"-"LLD"\"", url->media_range->start_range, url->media_range->end_range);
 				if (url->index_range && url->index_range->end_range!=0) gf_fprintf(out, " indexRange=\""LLD"-"LLD"\"", url->index_range->start_range, url->index_range->end_range);
 				if (url->key_url) {
 					u32 idx;
-					gf_fprintf(out, " hls:keyMethod=\"aes-128\" hls:KeyURL=%s hls:KeyIV=\"", url->key_url);
+					gf_xml_dump_string(out, " hls:keyMethod=\"aes-128\" hls:KeyURL=\"", url->key_url, "\" hls:KeyIV=\"");
 					for (idx=0; idx<16; idx++) {
 						gf_fprintf(out, "%02x", url->key_iv[idx]);
 					}
@@ -3310,9 +3310,9 @@ static void gf_mpd_print_segment_template(FILE *out, GF_MPD_SegmentTemplate *s, 
 	gf_fprintf(out, "<SegmentTemplate");
 
 	if (s->media) gf_xml_dump_string(out, " media=\"", s->media, "\"");
-	if (s->index) gf_fprintf(out, " index=\"%s\"", s->index);
+	if (s->index) gf_xml_dump_string(out, " index=\"", s->index, "\"");
 	if (s->initialization) gf_xml_dump_string(out, " initialization=\"", s->initialization, "\"");
-	if (s->bitstream_switching) gf_fprintf(out, " bitstreamSwitching=\"%s\"", s->bitstream_switching);
+	if (s->bitstream_switching) gf_xml_dump_string(out, " bitstreamSwitching=\"", s->bitstream_switching, "\"");
 	if (s->nb_parts) gf_fprintf(out, " k=\"%d\"", s->nb_parts);
 
 	if (gf_mpd_print_multiple_segment_base(out, (GF_MPD_MultipleSegmentBase *)s, indent, GF_TRUE))
@@ -3414,7 +3414,8 @@ static void mpd_print_lang(FILE *out, const char *attVal, const char *attName)
 			}
 		}
 	}
-	gf_fprintf(out, " %s=\"%s\"", attName ? attName : "lang", attVal);
+	gf_fprintf(out, " %s=\"", attName ? attName : "lang");
+	gf_xml_dump_string(out, NULL, attVal, "\"");
 }
 
 static void gf_mpd_print_content_component(FILE *out, GF_List *content_component , s32 indent)
@@ -3423,7 +3424,8 @@ static void gf_mpd_print_content_component(FILE *out, GF_List *content_component
 	GF_MPD_ContentComponent *cc;
 	while ((cc = gf_list_enum(content_component, &i))) {
 		gf_mpd_nl(out, indent);
-		gf_fprintf(out, "<ContentComponent id=\"%d\" contentType=\"%s\"", cc->id, cc->type);
+		gf_fprintf(out, "<ContentComponent id=\"%d\"", cc->id);
+		gf_xml_dump_string(out, " contentType=\"", cc->type, "\"");
 		mpd_print_lang(out, cc->lang, NULL);
 		gf_fprintf(out, "/>");
 		gf_mpd_lf(out, indent);
@@ -3435,9 +3437,9 @@ static void gf_mpd_print_inband_event(FILE *out, GF_List *inband_event, s32 inde
 	GF_MPD_Inband_Event *ibe;
 	while ((ibe = gf_list_enum(inband_event, &i))) {
 		gf_mpd_nl(out, indent);
-		gf_fprintf(out, "<InbandEventStream schemeIdUri=\"%s\"", ibe->scheme_id_uri);
+		gf_xml_dump_string(out, "<InbandEventStream schemeIdUri=\"", ibe->scheme_id_uri, "\"");
 		if (ibe->value)
-			gf_fprintf(out, " value=\"%s\"", ibe->value);
+			gf_xml_dump_string(out, " value=\"", ibe->value, "\"");
 		gf_fprintf(out, "/>");
 		gf_mpd_lf(out, indent);
 	}
@@ -3448,8 +3450,8 @@ static void gf_mpd_print_common_attributes(FILE *out, GF_MPD_CommonAttributes *c
 	if (ca->profiles) {
 		gf_xml_dump_string(out, " profiles=\"", ca->profiles, "\"");
 	}
-	if (ca->mime_type) gf_fprintf(out, " mimeType=\"%s\"", ca->mime_type);
-	if (ca->codecs) gf_fprintf(out, " codecs=\"%s\"", ca->codecs);
+	if (ca->mime_type) gf_xml_dump_string(out, " mimeType=\"", ca->mime_type, "\"");
+	if (ca->codecs) gf_xml_dump_string(out, " codecs=\"", ca->codecs, "\"");
 	if (ca->width) gf_fprintf(out, " width=\"%d\"", ca->width);
 	if (ca->height) gf_fprintf(out, " height=\"%d\"", ca->height);
 	if (ca->framerate){
@@ -3469,7 +3471,7 @@ static void gf_mpd_print_common_attributes(FILE *out, GF_MPD_CommonAttributes *c
 	if (ca->scan_type != GF_MPD_SCANTYPE_UNKNOWN) gf_fprintf(out, " scanType=\"%s\"", ca->scan_type == GF_MPD_SCANTYPE_PROGRESSIVE ? "progressive" : "interlaced");
 
 	if (ca->selection_priority) gf_fprintf(out, " selectionPriority=\"%d\"", ca->selection_priority);
-	if (ca->tag) gf_fprintf(out, " tag=\"%s\"", ca->tag);
+	if (ca->tag) gf_xml_dump_string(out, " tag=\"", ca->tag, "\"");
 
 }
 
@@ -3481,7 +3483,8 @@ static void gf_mpd_print_label(FILE *out, GF_List *list, s32 indent)
 		gf_mpd_nl(out, indent);
 		gf_fprintf(out, "<Label");
 		if (l->id) gf_fprintf(out, " id=\"%d\"", l->id);
-		gf_fprintf(out, " lang=\"%s\">%s</Label>", l->lang, l->content);
+		gf_xml_dump_string(out, " lang=\"", l->lang, "\">");
+		gf_xml_dump_string(out, NULL, l->content, "</Label>");
 		gf_mpd_lf(out, indent);
 	}
 }
@@ -3492,7 +3495,9 @@ static void gf_mpd_print_group_label(FILE *out, GF_List *list, s32 indent)
 	GF_MPD_GroupLabel *l;
 	while ((l = gf_list_enum(list, &i))) {
 		gf_mpd_nl(out, indent);
-		gf_fprintf(out, "<GroupLabel id=\"%d\" lang=\"%s\">%s</GroupLabel>", l->id, l->lang, l->content);
+		gf_fprintf(out, "<GroupLabel id=\"%d\"", l->id);
+		gf_xml_dump_string(out, " lang=\"", l->lang, "\">");
+		gf_xml_dump_string(out, NULL, l->content, "</GroupLabel>");
 		gf_mpd_lf(out, indent);
 	}
 }
@@ -3514,7 +3519,7 @@ static u32 gf_mpd_print_common_children(FILE *out, GF_MPD_CommonAttributes *ca, 
 			gf_mpd_nl(out, indent);
 			gf_fprintf(out, "<ProducerReferenceTime id=\"%d\" presentationTime=\"%d\"", pref->ID, pref->presentation_time);
 			if (pref->inband) gf_fprintf(out, " inband=\"true\"");
-			if (pref->wallclock) gf_fprintf(out, " wallClockTime=\"%s\"", pref->wallclock);
+			if (pref->wallclock) gf_xml_dump_string(out, " wallClockTime=\"", pref->wallclock, "\"");
 			switch (pref->type) {
 			case GF_MPD_PRODUCER_REF_ENCODER:
 				gf_fprintf(out, " type=\"encoder\"");
@@ -3524,7 +3529,7 @@ static u32 gf_mpd_print_common_children(FILE *out, GF_MPD_CommonAttributes *ca, 
 				break;
 			case GF_MPD_PRODUCER_REF_APPLICATION:
 				gf_fprintf(out, " type=\"application\"");
-				if (pref->scheme) gf_fprintf(out, " applicationScheme=\"%s\"", pref->scheme);
+				if (pref->scheme) gf_xml_dump_string(out, " applicationScheme=\"", pref->scheme, "\"");
 				break;
 			}
 			if (pref->utc_timing) {
@@ -3549,7 +3554,7 @@ static u32 gf_mpd_print_common_children(FILE *out, GF_MPD_CommonAttributes *ca, 
 			gf_mpd_nl(out, indent+1);
 			gf_fprintf(out, "<ISOBMFTrack");
 			if (info->trackID) gf_fprintf(out, " ID=\"%d\"", info->trackID);
-			if (info->stsd) gf_fprintf(out, " stsd=\"%s\"", info->stsd);
+			if (info->stsd) gf_xml_dump_string(out, " stsd=\"", info->stsd, "\"");
 			if (info->mediaOffset) gf_fprintf(out, " offset=\""LLD"\"", info->mediaOffset);
 			gf_fprintf(out, "/>");
 			gf_mpd_lf(out, indent);
@@ -3566,12 +3571,12 @@ static void gf_mpd_print_dasher_context(FILE *out, GF_DASH_SegmenterContext *das
 	gf_mpd_nl(out, indent);
 	gf_fprintf(out, "<gpac:dasher ");
 	gf_fprintf(out, "done=\"%s\" ", dasher->done ? "true" : "false");
-	gf_fprintf(out, "init=\"%s\" ", dasher->init_seg);
-	gf_fprintf(out, "template=\"%s\" ", dasher->template_seg);
+	gf_xml_dump_string(out, "init=\"", dasher->init_seg, "\" ");
+	gf_xml_dump_string(out, "template=\"", dasher->template_seg, "\" ");
 	if (dasher->template_idx)
-		gf_fprintf(out, "index=\"%s\" ", dasher->template_idx);
+		gf_xml_dump_string(out, "index=\"", dasher->template_idx, "\" ");
 	gf_fprintf(out, "segNumber=\"%d\" ", dasher->seg_number);
-	gf_fprintf(out, "url=\"%s\" ", dasher->src_url);
+	gf_xml_dump_string(out, "url=\"", dasher->src_url, "\" ");
 	gf_fprintf(out, "lastPacketIdx=\""LLU"\" ", dasher->last_pck_idx);
 	gf_fprintf(out, "pidID=\"%d\" ", dasher->pid_id);
 
@@ -3579,7 +3584,7 @@ static void gf_mpd_print_dasher_context(FILE *out, GF_DASH_SegmenterContext *das
 		gf_fprintf(out, "depID=\"%d\" ", dasher->dep_pid_id);
 
 	if (dasher->period_id)
-		gf_fprintf(out, "periodID=\"%s\" ", dasher->period_id);
+		gf_xml_dump_string(out, "periodID=\"", dasher->period_id, "\" ");
 
 	if (dasher->period_duration.num && dasher->period_duration.den)
 		gf_fprintf(out, "periodDuration=\""LLD"/"LLU"\" ", dasher->period_duration.num, dasher->period_duration.den);
@@ -3610,7 +3615,7 @@ static void gf_mpd_print_dasher_context(FILE *out, GF_DASH_SegmenterContext *das
 	if (dasher->ts_offset)
 		gf_fprintf(out, "tsOffset=\""LLU"\" ", dasher->ts_offset);
 	if (dasher->mux_pids)
-		gf_fprintf(out, "muxPIDs=\"%s\" ", dasher->mux_pids);
+		gf_xml_dump_string(out, "muxPIDs=\"", dasher->mux_pids, "\" ");
 
 	if (dasher->last_dyn_period_id) {
 		gf_fprintf(out, "lastDynPeriodID=\"%d\" ", dasher->last_dyn_period_id);
@@ -3641,8 +3646,8 @@ static void gf_mpd_print_dasher_segments(FILE *out, GF_List *segments, s32 inden
 		 * which contain no event transition. */
 		if (sctx->event_associations)
 			gf_fprintf(out, "events_explicit=\"1\" ");
-		if (sctx->filename) gf_fprintf(out, "file=\"%s\" ", sctx->filename);
-		if (sctx->filepath) gf_fprintf(out, "path=\"%s\" ", sctx->filepath);
+		if (sctx->filename) gf_xml_dump_string(out, "file=\"", sctx->filename, "\" ");
+		if (sctx->filepath) gf_xml_dump_string(out, "path=\"", sctx->filepath, "\" ");
 		if (sctx->file_size) {
 			gf_fprintf(out, "size=\"%d\" ", sctx->file_size);
 			if (sctx->file_offset) gf_fprintf(out, "offset=\""LLU"\" ", sctx->file_offset);
@@ -3685,7 +3690,7 @@ static void gf_mpd_print_representation(GF_MPD_Representation *rep, FILE *out, B
 	char *bck_codecs = NULL;
 	gf_mpd_nl(out, indent);
 	gf_fprintf(out, "<Representation");
-	if (rep->id) gf_fprintf(out, " id=\"%s\"", rep->id);
+	if (rep->id) gf_xml_dump_string(out, " id=\"", rep->id, "\"");
 
 /*	if (!gf_list_count(rep->base_URLs) && !rep->segment_base && !rep->segment_template && !rep->segment_list && !gf_list_count(rep->sub_representations)) {
 		can_close = 1;
@@ -3710,14 +3715,14 @@ static void gf_mpd_print_representation(GF_MPD_Representation *rep, FILE *out, B
 
 	if (rep->bandwidth) gf_fprintf(out, " bandwidth=\"%d\"", rep->bandwidth);
 	if (rep->quality_ranking) gf_fprintf(out, " qualityRanking=\"%d\"", rep->quality_ranking);
-	if (rep->dependency_id) gf_fprintf(out, " dependencyId=\"%s\"", rep->dependency_id);
-	if (rep->media_stream_structure_id) gf_fprintf(out, " mediaStreamStructureId=\"%s\"", rep->media_stream_structure_id);
+	if (rep->dependency_id) gf_xml_dump_string(out, " dependencyId=\"", rep->dependency_id, "\"");
+	if (rep->media_stream_structure_id) gf_xml_dump_string(out, " mediaStreamStructureId=\"", rep->media_stream_structure_id, "\"");
 	if (rep->first_tfdt_plus_one) {
 		gf_fprintf(out, " gpac:first_tfdt=\""LLU"\"", rep->first_tfdt_plus_one-1);
 		gf_fprintf(out, " gpac:tfdt_timescale=\""LLU"\"", rep->first_tfdt_timescale);
 	}
 	if (rep->res_url) {
-		gf_fprintf(out, " src=\"%s\"", rep->res_url);
+		gf_xml_dump_string(out, " src=\"", rep->res_url, "\"");
 		if (rep->trackID)
 			gf_fprintf(out, " trackID=\"%d\"", rep->trackID);
 	}
@@ -3776,7 +3781,8 @@ static void gf_mpd_print_event_stream(FILE *out, GF_MPD_EventStream *event_strea
 	u32 i=0;
 
 	gf_mpd_nl(out, indent);
-	gf_fprintf(out, "<EventStream schemeIdUri=\"%s\" timescale=\"%u\">", event_stream->scheme_id_uri, event_stream->timescale);
+	gf_xml_dump_string(out, "<EventStream schemeIdUri=\"", event_stream->scheme_id_uri, "\"");
+	gf_fprintf(out, " timescale=\"%u\">", event_stream->timescale);
 	gf_mpd_lf(out, indent);
 
 	while ( (evt = (GF_MPD_EventStreamEntry*) gf_list_enum(event_stream->entries, &i)) ) {
@@ -3785,7 +3791,7 @@ static void gf_mpd_print_event_stream(FILE *out, GF_MPD_EventStream *event_strea
 		gf_mpd_lf(out, indent+1);
 
 		gf_mpd_nl(out, indent+2);
-		gf_fprintf(out, "<Signal xmlns=\"%s\">", evt->xmlns);
+		gf_xml_dump_string(out, "<Signal xmlns=\"", evt->xmlns, "\">");
 		gf_mpd_lf(out, indent+2);
 
 		gf_mpd_nl(out, indent+3);
@@ -3978,7 +3984,7 @@ static void gf_mpd_print_period(GF_MPD_Period const * const period, Bool is_dyna
 			gf_fprintf(out, " actuate=\"onLoad\"");
 	}
 	if (period->ID)
-		gf_fprintf(out, " id=\"%s\"", period->ID);
+		gf_xml_dump_string(out, " id=\"", period->ID, "\"");
 	if (is_dynamic || period->start)
 		gf_mpd_print_duration(out, "start", period->start, GF_TRUE);
 	if (period->duration)
@@ -5400,7 +5406,7 @@ GF_Err gf_mpd_write(GF_MPD const * const mpd, FILE *out, Bool compact)
 		gf_mpd_print_duration(out, "segmentDuration", mpd->segment_duration, GF_TRUE);
 
 		if (mpd->segment_template)
-			gf_fprintf(out, " template=\"%s\"", mpd->segment_template);
+			gf_xml_dump_string(out, " template=\"", mpd->segment_template, "\"");
 
 		if (mpd->max_segment_duration)
 			gf_mpd_print_duration(out, "maxSegmentDuration", mpd->max_segment_duration, GF_TRUE);
