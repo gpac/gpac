@@ -1020,6 +1020,7 @@ GF_Err stbl_SetSampleSize(GF_SampleSizeBox *stsz, u32 SampleNumber, u32 size)
 		//nope, we have to rewrite a table
 		stsz->sizes = (u32*)gf_malloc(sizeof(u32)*stsz->sampleCount);
 		if (!stsz->sizes) return GF_OUT_OF_MEM;
+		stsz->alloc_size = stsz->sampleCount;
 		for (i=0; i<stsz->sampleCount; i++) stsz->sizes[i] = stsz->sampleSize;
 		stsz->sampleSize = 0;
 	}
@@ -1293,6 +1294,7 @@ GF_Err stbl_RemoveSize(GF_SampleTableBox *stbl, u32 sampleNumber, u32 nb_samples
 	if (stsz->sampleCount == 1) {
 		if (stsz->sizes) gf_free(stsz->sizes);
 		stsz->sizes = NULL;
+		stsz->alloc_size = 0;
 		stsz->sampleCount = 0;
 		return GF_OK;
 	}
@@ -1701,6 +1703,7 @@ GF_Err stbl_SampleSizeAppend(GF_SampleSizeBox *stsz, u32 data_size)
 	if (stsz->sampleSize) {
 		stsz->sizes = (u32*)gf_malloc(sizeof(u32)*stsz->sampleCount);
 		if (!stsz->sizes) return GF_OUT_OF_MEM;
+		stsz->alloc_size = stsz->sampleCount;
 		for (i=0; i<stsz->sampleCount; i++) stsz->sizes[i] = stsz->sampleSize;
 		stsz->sampleSize = 0;
 	}
@@ -2343,6 +2346,7 @@ GF_Err gf_isom_refresh_size_info(GF_ISOFile *file, u32 trackNumber)
 	if (size) {
 		gf_free(stsz->sizes);
 		stsz->sizes = NULL;
+		stsz->alloc_size = 0;
 		stsz->sampleSize = size;
 	}
 	return GF_OK;
