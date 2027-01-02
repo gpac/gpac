@@ -3856,6 +3856,7 @@ GF_Err gf_isom_use_compact_size(GF_ISOFile *movie, u32 trackNumber, Bool Compact
 		if (size) {
 			gf_free(stsz->sizes);
 			stsz->sizes = NULL;
+			stsz->alloc_size = 0;
 			stsz->sampleSize = size;
 		}
 		return GF_OK;
@@ -3871,6 +3872,7 @@ GF_Err gf_isom_use_compact_size(GF_ISOFile *movie, u32 trackNumber, Bool Compact
 		if (stsz->sizes) gf_free(stsz->sizes);
 		stsz->sizes = (u32*) gf_malloc(sizeof(u32)*stsz->sampleCount);
 		if (!stsz->sizes) return GF_OUT_OF_MEM;
+		stsz->alloc_size = stsz->sampleCount;
 		memset(stsz->sizes, stsz->sampleSize, sizeof(u32));
 	}
 	//set the SampleSize to 0 while the file is open
